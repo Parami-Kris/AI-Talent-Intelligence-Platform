@@ -14,10 +14,11 @@ _lock = threading.Lock()
 _jobs: dict[str, dict[str, Any]] = {}
 
 
-def create_job(total: int) -> str:
+def create_job(total: int, owner_id: int | None = None) -> str:
     job_id = str(uuid4())
     with _lock:
         _jobs[job_id] = {
+            "owner_id": owner_id,
             "status": "running",
             "total": total,
             "processed": 0,

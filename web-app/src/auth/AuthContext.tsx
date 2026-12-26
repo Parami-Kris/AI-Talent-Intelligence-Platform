@@ -1,6 +1,11 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { ApiError, AUTH_TOKEN_KEY } from '../api/client'
-import { getMe, login as loginRequest, register as registerRequest } from '../api/endpoints'
+import {
+  getMe,
+  login as loginRequest,
+  loginAsGuest as guestLoginRequest,
+  register as registerRequest,
+} from '../api/endpoints'
 import type { User, UserRole } from '../api/types'
 
 function sleep(ms: number) {
@@ -12,6 +17,7 @@ interface AuthContextValue {
   isLoading: boolean
   login: (email: string, password: string) => Promise<void>
   register: (email: string, password: string, role: UserRole, displayName?: string) => Promise<void>
+  loginAsGuest: (role: UserRole) => Promise<void>
   logout: () => void
 }
 
@@ -73,12 +79,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(result.user)
   }
 
+  async function loginAsGuest(role: UserRole) {
+    const result = await guestLoginRequest(role)
+    localStorage.setItem(AUTH_TOKEN_KEY, result.access_token)
+    setUser(result.user)
+  }
+
   function logout() {
     localStorage.removeItem(AUTH_TOKEN_KEY)
     setUser(null)
   }
 
-  return <AuthContext.Provider value={{ user, isLoading, login, register, logout }}>{children}</AuthContext.Provider>
+  return (
+    <AuthContext.Provider value={{ user, isLoading, login, register, loginAsGuest, logout }}>
+      {children}
+    </AuthContext.Provider>
+  )
 }
 
 export function useAuth(): AuthContextValue {

@@ -2,12 +2,21 @@ import os
 from typing import Literal
 from uuid import uuid4
 
+import secrets
+
 from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.types import Command
 
-from backend.app.auth.dependencies import get_current_user, get_optional_user, require_role
-from backend.app.auth.security import create_access_token, hash_password, verify_password
+from backend.app import rate_limit
+from backend.app.auth.dependencies import get_current_claims, get_current_user, get_optional_user, require_role
+from backend.app.auth.security import (
+    GUEST_EMAIL_DOMAIN,
+    create_access_token,
+    hash_password,
+    is_guest_email,
+    verify_password,
+)
 from backend.app.auth.users_repository import create_user, get_user_by_email
 from backend.app.pipeline.ranking_graph import (
     apply_review_decision,
@@ -22,7 +31,7 @@ from backend.app.pipeline_review_repository import (
 from backend.app.candidate_comments_repository import add_comment, get_comments_for_candidate
 from backend.app.candidate_job_events_repository import clear_events, get_my_jobs, log_event
 from backend.app.ranking_repository import recruiter_has_screened
-from backend.app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
+from backend.app.schemas.auth import GuestLoginRequest, LoginRequest, RegisterRequest, TokenResponse, UserResponse
 from backend.app.schemas.comments import CommentCreateRequest, CommentListResponse, CommentResponse
 from backend.app.schemas.job_seeker_profile import ResumeResponse, SaveResumeRequest
 from backend.app.schemas.jobs import JobEventRequest, JobEventResponse, JobSearchResponse, MyJobsResponse
@@ -109,11 +118,44 @@ def _resolve_candidate_id(candidate_id: str, current_user: dict | None) -> str:
 
 
 def _user_response(user: dict) -> UserResponse:
-    return UserResponse(id=user["id"], email=user["email"], role=user["role"], display_name=user.get("display_name"))
+    return UserResponse(
+        id=user["id"],
+        email=user["email"],
+        role=user["role"],
+        display_name=user.get("display_name"),
+        is_guest=is_guest_email(user["email"]),
+    )
 
 
-@app.post("/auth/register", response_model=TokenResponse)
+# Every route that parses documents or calls an LLM spends shared, org-wide
+# Gemini/Mistral/Groq quota, so each is gated behind an account (guest
+# accounts included) and a per-account hourly budget. Guests get a smaller
+# one since anyone can mint a guest account in one click.
+LLM_HOURLY_LIMIT = int(os.environ.get("LLM_HOURLY_LIMIT", "60"))
+GUEST_LLM_HOURLY_LIMIT = int(os.environ.get("GUEST_LLM_HOURLY_LIMIT", "20"))
+# Site-wide cap on new guest accounts per hour, across all IPs.
+GUEST_GLOBAL_HOURLY_LIMIT = int(os.environ.get("GUEST_GLOBAL_HOURLY_LIMIT", "200"))
+
+
+def _llm_budget(role: str | None = None):
+    claims_dependency = require_role(role) if role else get_current_claims
+
+    def _check(current_user: dict = Depends(claims_dependency)) -> dict:
+        limit = GUEST_LLM_HOURLY_LIMIT if current_user.get("is_guest") else LLM_HOURLY_LIMIT
+        rate_limit.hit(f"llm:user:{current_user['id']}", limit, 3600)
+        return current_user
+
+    return _check
+
+
+@app.post(
+    "/auth/register",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit.per_ip("register", limit=5, window_seconds=3600))],
+)
 def register(request: RegisterRequest):
+    if is_guest_email(request.email):
+        raise HTTPException(status_code=422, detail="This email domain is reserved.")
     if get_user_by_email(request.email) is not None:
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
 
@@ -127,13 +169,53 @@ def register(request: RegisterRequest):
     return TokenResponse(access_token=create_access_token(user_id, request.role), user=_user_response(user))
 
 
-@app.post("/auth/login", response_model=TokenResponse)
+@app.post(
+    "/auth/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit.per_ip("login", limit=30, window_seconds=900))],
+)
 def login(request: LoginRequest):
+    # Per-email on top of per-IP: the IP key is spoofable (see
+    # rate_limit.client_ip), the target account's email isn't, so password
+    # guessing against one account is capped regardless of source IP.
+    rate_limit.hit(f"login:email:{request.email.lower()}", limit=10, window_seconds=900)
+
     user = get_user_by_email(request.email)
-    if user is None or not verify_password(request.password, user["password_hash"]):
+    if user is None or is_guest_email(user["email"]) or not verify_password(request.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Incorrect email or password.")
 
     return TokenResponse(access_token=create_access_token(user["id"], user["role"]), user=_user_response(user))
+
+
+@app.post(
+    "/auth/guest",
+    response_model=TokenResponse,
+    dependencies=[
+        Depends(rate_limit.per_ip("guest", limit=10, window_seconds=3600)),
+        # Global backstop - per-IP limits can be dodged by spoofing
+        # X-Forwarded-For, this can't.
+        Depends(lambda: rate_limit.hit("guest:global", GUEST_GLOBAL_HOURLY_LIMIT, 3600)),
+    ],
+)
+def login_as_guest(request: GuestLoginRequest):
+    """One-click demo access: creates a real, throwaway `users` row, so guest
+    activity is scoped by owner_id/user_id exactly like a normal account's
+    and never mixes with anyone else's data. It's unreachable via /auth/login
+    (random unknown password, and guest emails are rejected there) and its
+    token expires after GUEST_ACCESS_TOKEN_TTL.
+    """
+    email = f"guest-{secrets.token_hex(8)}@{GUEST_EMAIL_DOMAIN}"
+    user_id = create_user(
+        email=email,
+        password_hash=hash_password(secrets.token_urlsafe(32)),
+        role=request.role,
+        display_name="Guest",
+    )
+    user = {"id": user_id, "email": email, "role": request.role, "display_name": "Guest"}
+    return TokenResponse(
+        access_token=create_access_token(user_id, request.role, is_guest=True),
+        user=_user_response(user),
+    )
 
 
 @app.get("/auth/me", response_model=UserResponse)
@@ -142,7 +224,7 @@ def get_me(current_user: dict = Depends(get_current_user)):
 
 
 @app.post("/rank-candidates", response_model=RankCandidatesResponse)
-def rank_candidates(request: RankCandidatesRequest):
+def rank_candidates(request: RankCandidatesRequest, current_user: dict = Depends(_llm_budget("recruiter"))):
     return rank_candidates_for_jd(
         jd=request.jd,
         candidates=request.candidates,
@@ -150,7 +232,7 @@ def rank_candidates(request: RankCandidatesRequest):
 
 
 @app.post("/rerank-shortlist", response_model=RerankShortlistResponse)
-def rerank_shortlist(request: RerankShortlistRequest):
+def rerank_shortlist(request: RerankShortlistRequest, current_user: dict = Depends(_llm_budget("recruiter"))):
     return rerank_shortlist_for_jd(
         jd=request.jd,
         batch_rankings=request.batch_rankings,
@@ -159,7 +241,13 @@ def rerank_shortlist(request: RerankShortlistRequest):
     )
 
 
-@app.get("/jobs/search", response_model=JobSearchResponse)
+@app.get(
+    "/jobs/search",
+    response_model=JobSearchResponse,
+    # Stays public (logged-out browsing is a deliberate feature, see
+    # candidateId.ts), but each search spends SerpApi/Bright Data/Groq quota.
+    dependencies=[Depends(rate_limit.per_ip("job_search", limit=30, window_seconds=600))],
+)
 def search_jobs(
     background_tasks: BackgroundTasks,
     query: str = "",
@@ -218,7 +306,7 @@ def clear_job_events(
 
 
 @app.post("/analyze-profile-gap", response_model=ProfileGapResponse)
-def profile_gap(request: ProfileGapRequest):
+def profile_gap(request: ProfileGapRequest, current_user: dict = Depends(get_current_claims)):
     return analyze_profile_gap(
         jd=request.jd,
         candidate=request.candidate,
@@ -227,20 +315,23 @@ def profile_gap(request: ProfileGapRequest):
 
 
 @app.post("/tailor-resume", response_model=TailorResumeResponse)
-def tailor_resume_endpoint(request: TailorResumeRequest):
+def tailor_resume_endpoint(request: TailorResumeRequest, current_user: dict = Depends(_llm_budget())):
     from backend.app.services.resume_tailoring_service import tailor_resume
 
     return tailor_resume(jd=request.jd, candidate=request.candidate, target_role=request.target_role)
 
 
 @app.post("/save-rankings", response_model=SaveRankingsResponse)
-def save_rankings(request: SaveRankingsRequest):
+def save_rankings(request: SaveRankingsRequest, current_user: dict = Depends(require_role("recruiter"))):
     from backend.app.services.persistence_service import save_rankings_payload
 
+    # owner_id ties the run to its recruiter, same as /pipeline/resume -
+    # previously this route wrote ownerless runs no one's history could see.
     return save_rankings_payload(
         rankings=request.rankings,
         run_name=request.run_name,
         source_file=request.source_file,
+        owner_id=current_user["id"],
     )
 
 
@@ -248,6 +339,7 @@ def save_rankings(request: SaveRankingsRequest):
 async def upload_rank_candidates(
     jd_file: UploadFile = File(...),
     resume_files: list[UploadFile] = File(...),
+    current_user: dict = Depends(_llm_budget("recruiter")),
 ):
     jd_content = await jd_file.read()
     try:
@@ -270,7 +362,7 @@ async def upload_rank_candidates(
 
 
 @app.post("/upload/parse-jd")
-async def upload_parse_jd(jd_file: UploadFile = File(...)):
+async def upload_parse_jd(jd_file: UploadFile = File(...), current_user: dict = Depends(_llm_budget())):
     """JD-only parse, so a job seeker reusing their saved resume (see
     /job-seeker/resume) doesn't have to re-upload a resume file just to parse
     the JD they actually want analyzed - /upload/parse always required both.
@@ -284,7 +376,7 @@ async def upload_parse_jd(jd_file: UploadFile = File(...)):
 
 
 @app.post("/upload/parse-resume")
-async def upload_parse_resume(resume_file: UploadFile = File(...)):
+async def upload_parse_resume(resume_file: UploadFile = File(...), current_user: dict = Depends(_llm_budget())):
     """Resume-only parse, mirroring /upload/parse-jd - lets the Profile page
     save a resume on its own, without needing a JD to pair it with the way
     /upload/parse always required.
@@ -301,7 +393,14 @@ async def upload_parse_resume(resume_file: UploadFile = File(...)):
 async def upload_parse(
     jd_file: UploadFile = File(...),
     resume_files: list[UploadFile] = File(...),
+    current_user: dict = Depends(_llm_budget()),
 ):
+    # Job seekers use this route too (one JD + their own resume, see
+    # ProfileGapForm/JobFitCheck) - only recruiters get to batch-parse many
+    # resumes in one call, since each one is a separate Docling/Gemini parse.
+    if current_user["role"] != "recruiter" and len(resume_files) > 1:
+        raise HTTPException(status_code=422, detail="Only one resume can be parsed at a time.")
+
     jd_content = await jd_file.read()
     try:
         jd = parse_jd_upload(jd_content, jd_file.filename)
@@ -325,12 +424,13 @@ async def start_upload_parse(
     background_tasks: BackgroundTasks,
     jd_file: UploadFile = File(...),
     resume_files: list[UploadFile] = File(...),
+    current_user: dict = Depends(_llm_budget("recruiter")),
 ):
     jd_content = await jd_file.read()
     jd_filename = jd_file.filename
     files = [(await resume_file.read(), resume_file.filename) for resume_file in resume_files]
 
-    job_id = create_job(total=len(files))
+    job_id = create_job(total=len(files), owner_id=current_user["id"])
 
     def run_job():
         try:
@@ -359,9 +459,10 @@ async def start_upload_parse(
 
 
 @app.get("/upload/parse/status/{job_id}", response_model=ParseUploadStatusResponse)
-def get_upload_parse_status(job_id: str):
+def get_upload_parse_status(job_id: str, current_user: dict = Depends(require_role("recruiter"))):
     job = get_job(job_id)
-    if job is None:
+    # Same 404 for "not yours" as "doesn't exist", so job ids can't be probed.
+    if job is None or job.get("owner_id") != current_user["id"]:
         raise HTTPException(status_code=404, detail=f"No upload job found for '{job_id}'.")
 
     result = job.get("result") or {}
@@ -573,6 +674,7 @@ def get_job_matches(
     from backend.app.job_match_usage_repository import get_today_usage, increment_usage
     from backend.app.job_seeker_profile_repository import get_resume
     from backend.app.services.job_matching_service import (
+        GUEST_JOB_MATCH_DAILY_LIMIT,
         JOB_MATCH_BATCH_CAP,
         JOB_MATCH_DAILY_LIMIT,
         score_jobs_for_resume,
@@ -582,8 +684,9 @@ def get_job_matches(
     if resume is None or not resume.get("parsed_resume"):
         raise HTTPException(status_code=404, detail="Save a resume first to see personalized matches.")
 
+    daily_limit = GUEST_JOB_MATCH_DAILY_LIMIT if current_user.get("is_guest") else JOB_MATCH_DAILY_LIMIT
     used_today = get_today_usage(current_user["id"])
-    remaining = max(JOB_MATCH_DAILY_LIMIT - used_today, 0)
+    remaining = max(daily_limit - used_today, 0)
     if remaining <= 0:
         raise HTTPException(
             status_code=429,
@@ -605,16 +708,21 @@ def get_job_matches(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    scored = score_jobs_for_resume(resume["parsed_resume"], search_result["results"])
+    # The quota is charged for every job actually sent to the LLM, not just
+    # the top_n returned - charging only the returned count let top_n=1 buy a
+    # full 25-job scoring call for 1 unit of quota. Scoring is also capped to
+    # what's left of the quota, so the final call of the day can't overshoot.
+    jobs_to_score = search_result["results"][: min(JOB_MATCH_BATCH_CAP, remaining)]
+    scored = score_jobs_for_resume(resume["parsed_resume"], jobs_to_score)
     scored.sort(
         key=lambda job: job["match_percentage"] if job["match_percentage"] is not None else -1,
         reverse=True,
     )
     top_results = scored[:capped_top_n]
 
-    increment_usage(current_user["id"], len(top_results))
+    increment_usage(current_user["id"], len(scored))
 
     return JobMatchesResponse(
         results=top_results,
-        quota_remaining_today=max(remaining - len(top_results), 0),
+        quota_remaining_today=max(remaining - len(scored), 0),
     )

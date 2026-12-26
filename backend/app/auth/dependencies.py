@@ -30,10 +30,13 @@ def _verified_claims(credentials: HTTPAuthorizationCredentials) -> dict:
         raise HTTPException(status_code=401, detail="Invalid or expired session. Please log in again.")
 
     user_id = int(payload["sub"])
+    # Signed into the JWT at issue time (see create_access_token), so it can
+    # be trusted as-is - same as role, no DB column needed.
+    is_guest = bool(payload.get("guest", False))
     now = time.monotonic()
     cached = _role_cache.get(user_id)
     if cached and cached[1] > now:
-        return {"id": user_id, "role": cached[0]}
+        return {"id": user_id, "role": cached[0], "is_guest": is_guest}
 
     user = get_user_by_id(user_id)
     if user is None:
@@ -41,7 +44,7 @@ def _verified_claims(credentials: HTTPAuthorizationCredentials) -> dict:
         raise HTTPException(status_code=401, detail="Invalid or expired session. Please log in again.")
 
     _role_cache[user_id] = (user["role"], now + _ROLE_CACHE_TTL_SECONDS)
-    return {"id": user_id, "role": user["role"]}
+    return {"id": user_id, "role": user["role"], "is_guest": is_guest}
 
 
 def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme)) -> dict:
@@ -66,7 +69,7 @@ def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(
 
 
 def get_current_claims(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme)) -> dict:
-    """Like get_current_user, but returns only {"id", "role"} and is cached -
+    """Like get_current_user, but returns only {"id", "role", "is_guest"} and is cached -
     use this (directly or via require_role) unless the route genuinely needs
     email/display_name.
     """

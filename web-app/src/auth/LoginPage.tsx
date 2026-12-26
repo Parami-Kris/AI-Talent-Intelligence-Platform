@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ApiError, detailMessage } from '../api/client'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { useAuth } from './AuthContext'
+import { GuestLoginButtons } from './GuestLoginButtons'
 
 export function LoginPage() {
   const { login } = useAuth()
@@ -66,6 +67,21 @@ export function LoginPage() {
             {isSubmitting ? 'Logging in…' : 'Log in'}
           </button>
         </form>
+
+        <div className="flex items-center gap-3 text-xs uppercase text-gray-400 dark:text-gray-500">
+          <span className="h-px flex-1 bg-gray-200 dark:bg-gray-800" />
+          or
+          <span className="h-px flex-1 bg-gray-200 dark:bg-gray-800" />
+        </div>
+
+        <GuestLoginButtons
+          onSuccess={(role) => {
+            // RequireAuth sends a guest of the other role on to their own home
+            // if `from` belongs to the role they didn't pick.
+            const from = (location.state as { from?: { pathname: string } } | null)?.from
+            navigate(from?.pathname ?? (role === 'recruiter' ? '/recruiter' : '/job-seeker'), { replace: true })
+          }}
+        />
 
         <p className="text-sm text-gray-600 dark:text-gray-400">
           Don't have an account?{' '}

@@ -3,6 +3,7 @@ import { ApiError, detailMessage } from '../../api/client'
 import { analyzeProfileGap, getSavedResume, parseJdOnly, parseUpload } from '../../api/endpoints'
 import type { Candidate, Jd, JobSearchResult, ProfileGapResponse } from '../../api/types'
 import { useAuth } from '../../auth/AuthContext'
+import { SignInPrompt } from '../../auth/SignInPrompt'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { FileInput } from '../../components/FileInput'
 import { LoadingSpinner } from '../../components/LoadingSpinner'
@@ -115,7 +116,9 @@ export function JobFitCheck({ job }: JobFitCheckProps) {
 
   return (
     <div className="border-t border-gray-200 pt-6 dark:border-gray-800">
-      {phase === 'idle' ? (
+      {phase !== 'idle' && !user ? (
+        <SignInPrompt action="analyze your fit for this job" />
+      ) : phase === 'idle' ? (
         <button
           type="button"
           onClick={() => setPhase('collecting')}

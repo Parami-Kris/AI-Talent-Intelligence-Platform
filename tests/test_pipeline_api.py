@@ -1,14 +1,24 @@
+import pytest
 from fastapi.testclient import TestClient
 
 import backend.app.main as main_module
-from backend.app.auth.dependencies import get_current_user
+from backend.app.auth.dependencies import get_current_claims
 from backend.app.main import app
 from tests.test_ranking_graph import _batch_ranking, _reranked
 
 client = TestClient(app)
 
-_FAKE_RECRUITER = {"id": 1, "email": "recruiter@example.com", "role": "recruiter", "display_name": None}
-app.dependency_overrides[get_current_user] = lambda: _FAKE_RECRUITER
+_FAKE_RECRUITER = {"id": 1, "role": "recruiter", "is_guest": False}
+
+
+@pytest.fixture(autouse=True)
+def _as_recruiter():
+    # require_role depends on get_current_claims (not get_current_user) since
+    # the role-cache change - and it's scoped to this module via a fixture
+    # rather than set at import time, so it can't leak into other modules.
+    app.dependency_overrides[get_current_claims] = lambda: _FAKE_RECRUITER
+    yield
+    app.dependency_overrides.pop(get_current_claims, None)
 
 
 def _patch_pipeline_services(monkeypatch, *, eligible=True, alice_score=90, bob_score=70, persist_calls=None):

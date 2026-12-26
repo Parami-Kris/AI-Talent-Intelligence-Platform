@@ -71,6 +71,38 @@ function AuthNav() {
     )
   }
 
+  if (user.is_guest) {
+    // Guest sessions are throwaway; "Log out" here would just end the demo,
+    // so offer the way to a real account alongside it.
+    return (
+      <div className="flex items-center gap-2">
+        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+          Guest
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            logout()
+            navigate('/register')
+          }}
+          className="rounded-md px-3 py-1.5 font-medium text-indigo-600 hover:bg-gray-100 dark:text-indigo-400 dark:hover:bg-gray-800"
+        >
+          Create account
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            logout()
+            navigate('/login')
+          }}
+          className="rounded-md px-3 py-1.5 font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+        >
+          Exit guest
+        </button>
+      </div>
+    )
+  }
+
   return (
     <div className="flex items-center gap-2">
       {user.role !== 'job_seeker' && (

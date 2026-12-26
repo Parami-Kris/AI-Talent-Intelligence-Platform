@@ -15,6 +15,8 @@ JOB_MATCH_BATCH_CAP = 25
 # usage data says otherwise; the Mistral->Groq fallback in llm_provider.py is
 # the actual safety net if a provider's true ceiling is lower than expected.
 JOB_MATCH_DAILY_LIMIT = int(os.environ.get("JOB_MATCH_DAILY_LIMIT", "100"))
+# Guests are one click to create, so they get roughly one full scoring batch.
+GUEST_JOB_MATCH_DAILY_LIMIT = int(os.environ.get("GUEST_JOB_MATCH_DAILY_LIMIT", "25"))
 
 # Bounds prompt tokens regardless of batch size - full job descriptions can be
 # long, and this is a batched call (many jobs per request), not a per-job one.

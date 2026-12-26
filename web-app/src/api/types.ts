@@ -271,6 +271,7 @@ export interface User {
   email: string
   role: UserRole
   display_name?: string | null
+  is_guest?: boolean
 }
 
 export interface LoginPayload {

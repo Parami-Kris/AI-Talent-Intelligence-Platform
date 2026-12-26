@@ -27,6 +27,7 @@ import type {
   TailorResumeResponse,
   TokenResponse,
   User,
+  UserRole,
 } from './types'
 
 export function login(payload: LoginPayload): Promise<TokenResponse> {
@@ -35,6 +36,10 @@ export function login(payload: LoginPayload): Promise<TokenResponse> {
 
 export function register(payload: RegisterPayload): Promise<TokenResponse> {
   return postJson<TokenResponse>('/auth/register', payload)
+}
+
+export function loginAsGuest(role: UserRole): Promise<TokenResponse> {
+  return postJson<TokenResponse>('/auth/guest', { role })
 }
 
 export function getMe(): Promise<User> {

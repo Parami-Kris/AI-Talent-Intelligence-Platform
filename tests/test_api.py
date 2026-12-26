@@ -1,10 +1,25 @@
+import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.auth.dependencies import get_current_claims
 from backend.app.main import app
 from tests._fakes import FakeGenAIClient
 
 
 client = TestClient(app)
+
+_FAKE_RECRUITER_CLAIMS = {"id": 1, "role": "recruiter", "is_guest": False}
+
+
+@pytest.fixture(autouse=True)
+def _as_recruiter():
+    # These tests cover route behaviour, not auth - sign every request in as
+    # a recruiter. Auth gating itself is covered in test_api_auth_guards.py.
+    # get_optional_user doesn't go through get_current_claims, so the
+    # candidate_id IDOR tests below still exercise real token handling.
+    app.dependency_overrides[get_current_claims] = lambda: _FAKE_RECRUITER_CLAIMS
+    yield
+    app.dependency_overrides.pop(get_current_claims, None)
 
 
 def test_health_check():
@@ -110,7 +125,7 @@ def test_analyze_profile_gap_endpoint_validates_against_response_model():
 def test_save_rankings_endpoint_validates_against_response_model(monkeypatch):
     import backend.app.services.persistence_service as persistence_service
 
-    def fake_save_rankings_payload(rankings, run_name, source_file="api_payload"):
+    def fake_save_rankings_payload(rankings, run_name, source_file="api_payload", owner_id=None):
         return {"run_id": 42, "saved_rankings": len(rankings.get("results", []))}
 
     monkeypatch.setattr(persistence_service, "save_rankings_payload", fake_save_rankings_payload)

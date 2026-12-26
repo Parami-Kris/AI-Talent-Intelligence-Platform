@@ -15,11 +15,16 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class GuestLoginRequest(BaseModel):
+    role: Literal["recruiter", "job_seeker"]
+
+
 class UserResponse(BaseModel):
     id: int
     email: str
     role: Literal["recruiter", "job_seeker"]
     display_name: str | None = None
+    is_guest: bool = False
 
 
 class TokenResponse(BaseModel):
