@@ -14,9 +14,13 @@ function roleButtonClass(active: boolean) {
 }
 
 export function RegisterPage() {
-  const { register } = useAuth()
+  const { register, upgradeGuest, user } = useAuth()
   const navigate = useNavigate()
-  const [role, setRole] = useState<UserRole>('recruiter')
+  // A guest keeps their role (and everything they made under it) when they
+  // create an account, so the role choice is fixed to theirs.
+  const isGuest = !!user?.is_guest
+  const [chosenRole, setRole] = useState<UserRole>('recruiter')
+  const role: UserRole = isGuest ? user!.role : chosenRole
   const [displayName, setDisplayName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -28,7 +32,11 @@ export function RegisterPage() {
     setError(null)
     setIsSubmitting(true)
     try {
-      await register(email, password, role, displayName)
+      if (isGuest) {
+        await upgradeGuest(email, password, displayName)
+      } else {
+        await register(email, password, role, displayName)
+      }
       navigate(role === 'recruiter' ? '/recruiter' : '/job-seeker', { replace: true })
     } catch (err) {
       setError(err instanceof ApiError ? detailMessage(err.detail) : 'Failed to register.')
@@ -42,10 +50,17 @@ export function RegisterPage() {
       <div className="w-full max-w-sm space-y-6 rounded-lg border border-gray-200 bg-white p-8 shadow-sm dark:border-gray-800 dark:bg-gray-900">
         <h2 className="text-xl font-semibold">Create an account</h2>
 
+        {isGuest && (
+          <p className="rounded-md bg-indigo-50 px-3 py-2 text-sm text-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300">
+            Everything from your guest session will be kept in your new{' '}
+            {role === 'recruiter' ? 'recruiter' : 'job seeker'} account.
+          </p>
+        )}
+
         {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
+          <div hidden={isGuest}>
             <span className="block text-sm font-medium">I am a...</span>
             <div className="mt-1 flex gap-2">
               <button

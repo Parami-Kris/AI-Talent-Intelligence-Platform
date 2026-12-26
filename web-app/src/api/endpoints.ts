@@ -42,6 +42,10 @@ export function loginAsGuest(role: UserRole): Promise<TokenResponse> {
   return postJson<TokenResponse>('/auth/guest', { role })
 }
 
+export function upgradeGuest(payload: Omit<RegisterPayload, 'role'>): Promise<TokenResponse> {
+  return postJson<TokenResponse>('/auth/upgrade-guest', payload)
+}
+
 export function getMe(): Promise<User> {
   return getJson<User>('/auth/me')
 }

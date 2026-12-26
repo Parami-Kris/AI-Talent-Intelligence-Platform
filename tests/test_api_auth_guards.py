@@ -37,8 +37,17 @@ def _fake_users(monkeypatch):
     def fake_get_user_by_email(email):
         return next((u for u in _users.values() if u["email"] == email), None)
 
+    def fake_upgrade_guest_user(user_id, email, password_hash, display_name=None, guest_email_domain="guest.invalid"):
+        # Mirrors the real UPDATE's WHERE clause: only a still-guest row matches.
+        user = _users.get(user_id)
+        if user is None or not user["email"].endswith(f"@{guest_email_domain}"):
+            return False
+        user.update(email=email, password_hash=password_hash, display_name=display_name)
+        return True
+
     monkeypatch.setattr(main_module, "create_user", fake_create_user)
     monkeypatch.setattr(main_module, "get_user_by_email", fake_get_user_by_email)
+    monkeypatch.setattr(main_module, "upgrade_guest_user", fake_upgrade_guest_user)
     monkeypatch.setattr(dependencies_module, "get_user_by_id", lambda uid: _users.get(uid))
     yield
     dependencies_module._role_cache.clear()
@@ -281,3 +290,61 @@ def test_job_matches_never_score_more_than_the_remaining_quota(monkeypatch):
     assert response.status_code == 200
     assert scored_batches == [5]
     assert response.json()["quota_remaining_today"] == 0
+
+
+def _guest_session(role="job_seeker"):
+    body = client.post("/auth/guest", json={"role": role}).json()
+    return body["user"], {"Authorization": f"Bearer {body['access_token']}"}
+
+
+def test_upgrading_a_guest_keeps_the_same_account_and_issues_a_normal_token():
+    guest, headers = _guest_session("job_seeker")
+
+    response = client.post(
+        "/auth/upgrade-guest",
+        headers=headers,
+        json={"email": "new@example.com", "password": "password123", "display_name": "Sam"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    # Same users.id - that's what keeps the guest's resume/history/shortlists.
+    assert body["user"]["id"] == guest["id"]
+    assert body["user"]["role"] == "job_seeker"
+    assert body["user"]["is_guest"] is False
+    assert "guest" not in decode_access_token(body["access_token"])
+
+    login = client.post("/auth/login", json={"email": "new@example.com", "password": "password123"})
+    assert login.status_code == 200
+    assert login.json()["user"]["id"] == guest["id"]
+
+
+def test_only_guest_sessions_can_be_upgraded():
+    response = client.post(
+        "/auth/upgrade-guest",
+        headers=_headers_for("job_seeker"),
+        json={"email": "new@example.com", "password": "password123"},
+    )
+    assert response.status_code == 403
+
+
+def test_upgrade_rejects_an_email_that_already_has_an_account():
+    _headers_for("recruiter")  # creates u1@example.com
+    _, headers = _guest_session()
+
+    response = client.post(
+        "/auth/upgrade-guest",
+        headers=headers,
+        json={"email": "u1@example.com", "password": "password123"},
+    )
+    assert response.status_code == 409
+
+
+def test_a_stale_guest_token_cannot_upgrade_the_same_account_twice():
+    _, headers = _guest_session()
+    first = client.post("/auth/upgrade-guest", headers=headers, json={"email": "a@example.com", "password": "password123"})
+
+    second = client.post("/auth/upgrade-guest", headers=headers, json={"email": "b@example.com", "password": "password123"})
+
+    assert first.status_code == 200
+    assert second.status_code == 409

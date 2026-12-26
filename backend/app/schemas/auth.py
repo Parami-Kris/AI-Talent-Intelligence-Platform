@@ -19,6 +19,14 @@ class GuestLoginRequest(BaseModel):
     role: Literal["recruiter", "job_seeker"]
 
 
+class UpgradeGuestRequest(BaseModel):
+    # No role - an upgraded guest keeps the role it was created with, since
+    # everything it already made (resume vs. shortlists) belongs to that role.
+    email: EmailStr
+    password: str = Field(min_length=8)
+    display_name: str | None = None
+
+
 class UserResponse(BaseModel):
     id: int
     email: str

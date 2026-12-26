@@ -49,7 +49,7 @@ export function GuestLoginButtons({ roles = ['recruiter', 'job_seeker'], onSucce
         </button>
       ))}
       <p className="text-xs text-gray-500 dark:text-gray-400">
-        Guest sessions last 24 hours and have lower usage limits. Nothing carries over to a real account.
+        Guest sessions last 24 hours and have lower usage limits. Create an account any time to keep your work.
       </p>
     </div>
   )

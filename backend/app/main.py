@@ -1,9 +1,9 @@
 import os
+import secrets
 from typing import Literal
 from uuid import uuid4
 
-import secrets
-
+import mysql.connector
 from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.types import Command
@@ -17,7 +17,7 @@ from backend.app.auth.security import (
     is_guest_email,
     verify_password,
 )
-from backend.app.auth.users_repository import create_user, get_user_by_email
+from backend.app.auth.users_repository import create_user, get_user_by_email, upgrade_guest_user
 from backend.app.pipeline.ranking_graph import (
     apply_review_decision,
     extract_interrupt_payload,
@@ -31,7 +31,14 @@ from backend.app.pipeline_review_repository import (
 from backend.app.candidate_comments_repository import add_comment, get_comments_for_candidate
 from backend.app.candidate_job_events_repository import clear_events, get_my_jobs, log_event
 from backend.app.ranking_repository import recruiter_has_screened
-from backend.app.schemas.auth import GuestLoginRequest, LoginRequest, RegisterRequest, TokenResponse, UserResponse
+from backend.app.schemas.auth import (
+    GuestLoginRequest,
+    LoginRequest,
+    RegisterRequest,
+    TokenResponse,
+    UpgradeGuestRequest,
+    UserResponse,
+)
 from backend.app.schemas.comments import CommentCreateRequest, CommentListResponse, CommentResponse
 from backend.app.schemas.job_seeker_profile import ResumeResponse, SaveResumeRequest
 from backend.app.schemas.jobs import JobEventRequest, JobEventResponse, JobSearchResponse, MyJobsResponse
@@ -216,6 +223,51 @@ def login_as_guest(request: GuestLoginRequest):
         access_token=create_access_token(user_id, request.role, is_guest=True),
         user=_user_response(user),
     )
+
+
+@app.post(
+    "/auth/upgrade-guest",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit.per_ip("register", limit=5, window_seconds=3600))],
+)
+def upgrade_guest(request: UpgradeGuestRequest, current_user: dict = Depends(get_current_claims)):
+    """Guest -> real account, keeping the same users.id so all the guest's
+    work (saved resume, job history, shortlists, comments) stays attached.
+    See users_repository.upgrade_guest_user.
+    """
+    if not current_user.get("is_guest"):
+        raise HTTPException(status_code=403, detail="Only guest sessions can be upgraded.")
+    if is_guest_email(request.email):
+        raise HTTPException(status_code=422, detail="This email domain is reserved.")
+    if get_user_by_email(request.email) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="An account with this email already exists. Log in to it instead - guest work can't be merged into an existing account.",
+        )
+
+    try:
+        upgraded = upgrade_guest_user(
+            user_id=current_user["id"],
+            email=request.email,
+            password_hash=hash_password(request.password),
+            display_name=request.display_name,
+            guest_email_domain=GUEST_EMAIL_DOMAIN,
+        )
+    except mysql.connector.IntegrityError:
+        # Lost a race with a concurrent registration for the same email.
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    if not upgraded:
+        # Old guest token reused after the account was already upgraded.
+        raise HTTPException(status_code=409, detail="This guest session has already been turned into an account.")
+
+    user = {
+        "id": current_user["id"],
+        "email": request.email,
+        "role": current_user["role"],
+        "display_name": request.display_name,
+    }
+    # Fresh, full-length, non-guest token - the old one still says guest=True.
+    return TokenResponse(access_token=create_access_token(user["id"], user["role"]), user=_user_response(user))
 
 
 @app.get("/auth/me", response_model=UserResponse)

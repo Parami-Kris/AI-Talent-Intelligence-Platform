@@ -5,6 +5,7 @@ import {
   login as loginRequest,
   loginAsGuest as guestLoginRequest,
   register as registerRequest,
+  upgradeGuest as upgradeGuestRequest,
 } from '../api/endpoints'
 import type { User, UserRole } from '../api/types'
 
@@ -18,6 +19,7 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>
   register: (email: string, password: string, role: UserRole, displayName?: string) => Promise<void>
   loginAsGuest: (role: UserRole) => Promise<void>
+  upgradeGuest: (email: string, password: string, displayName?: string) => Promise<void>
   logout: () => void
 }
 
@@ -85,13 +87,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(result.user)
   }
 
+  // Same account id as the guest session, so everything the guest did stays
+  // attached - the response just swaps in a full, non-guest token.
+  async function upgradeGuest(email: string, password: string, displayName?: string) {
+    const result = await upgradeGuestRequest({ email, password, display_name: displayName || undefined })
+    localStorage.setItem(AUTH_TOKEN_KEY, result.access_token)
+    setUser(result.user)
+  }
+
   function logout() {
     localStorage.removeItem(AUTH_TOKEN_KEY)
     setUser(null)
   }
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, register, loginAsGuest, logout }}>
+    <AuthContext.Provider value={{ user, isLoading, login, register, loginAsGuest, upgradeGuest, logout }}>
       {children}
     </AuthContext.Provider>
   )
