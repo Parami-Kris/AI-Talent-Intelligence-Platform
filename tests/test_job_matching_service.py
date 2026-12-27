@@ -64,3 +64,60 @@ def test_score_jobs_for_resume_truncates_long_descriptions(monkeypatch):
 
     assert "x" * 1000 not in captured["prompt"]
     assert "x" * 600 in captured["prompt"]
+
+
+_BLURB = "Acme is a fast-growing company on a mission to change how teams work together. " * 15
+
+
+def test_job_excerpt_keeps_short_descriptions_whole():
+    assert job_matching_service._job_excerpt("Python dev.\n\n  Remote.") == "Python dev.\nRemote."
+
+
+def test_job_excerpt_skips_company_blurb_to_reach_requirements():
+    text = _BLURB + "\n\nRequirements:\n- 3+ years of Python\n- PostgreSQL and Docker\n" + "Benefits: lots. " * 50
+
+    excerpt = job_matching_service._job_excerpt(text)
+
+    assert len(excerpt) <= job_matching_service._DESCRIPTION_CHAR_LIMIT + 3
+    assert excerpt.startswith("Acme is a fast-growing")  # some intro kept for context
+    assert "[...] Requirements:" in excerpt
+    assert "3+ years of Python" in excerpt and "PostgreSQL and Docker" in excerpt
+
+
+def test_job_excerpt_finds_inline_headings_but_not_mid_sentence_words():
+    # No line breaks at all, and "requirements" appears mid-sentence first -
+    # both seen in real postings.
+    text = _BLURB + "You will translate non-functional requirements into designs." + _BLURB + "Great mindset.Requirements Bachelor's degree and 5 years of Java."
+
+    excerpt = job_matching_service._job_excerpt(text)
+
+    assert "[...] Requirements Bachelor's degree and 5 years of Java." in excerpt
+    assert "non-functional" not in excerpt
+
+
+def test_job_excerpt_prefers_explicit_heading_over_soft_phrase():
+    text = _BLURB + "The ideal candidate is passionate about scale. " + _BLURB + "\nRequired Qualifications\nGo and Kubernetes."
+
+    assert "[...] Required Qualifications\nGo and Kubernetes." in job_matching_service._job_excerpt(text)
+
+
+def test_job_excerpt_uses_soft_heading_when_no_explicit_one():
+    text = _BLURB + "\nAbout you:\nYou know TypeScript well." + " More company detail." * 40
+
+    assert "[...] About you:\nYou know TypeScript well." in job_matching_service._job_excerpt(text)
+
+
+def test_job_excerpt_falls_back_to_head_cut_without_headings():
+    excerpt = job_matching_service._job_excerpt(_BLURB)
+
+    assert excerpt == _BLURB.strip()[:600] + "..."
+    assert "[...]" not in excerpt
+
+
+def test_job_excerpt_plain_cut_when_requirements_start_early():
+    text = "Backend role.\nRequirements: Python, SQL. " + "Details. " * 200
+
+    excerpt = job_matching_service._job_excerpt(text)
+
+    assert excerpt.startswith("Backend role.\nRequirements: Python, SQL.")
+    assert "[...]" not in excerpt
