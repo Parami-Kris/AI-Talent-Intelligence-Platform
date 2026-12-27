@@ -12,7 +12,48 @@ on:
   workflow_dispatch: {}
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same Python as the Dockerfile, so CI catches anything that only
+      # breaks on the version production actually runs.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      # CPU-only torch first, same as the Dockerfile - otherwise pip pulls the
+      # multi-GB CUDA build just to satisfy docling's import.
+      - name: Install dependencies
+        run: |
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+
+      # The suite fakes every LLM/DB/HTTP call, so dummy values are enough -
+      # they only exist so module-level client construction doesn't fail.
+      # MySQL points at a closed port on purpose: a test that silently starts
+      # needing a real DB should fail here, not pass by accident.
+      - name: Run pytest
+        env:
+          GOOGLE_API_KEY: ci-dummy
+          GROQ_API_KEY: ci-dummy
+          MISTRAL_API_KEY: ci-dummy
+          SERP_API_KEY: ci-dummy
+          BRIGHT_DATA_API_KEY: ci-dummy
+          BRIGHT_DATA_SERP_ZONE: ci-dummy
+          JWT_SECRET: ci-dummy-secret
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: "1"
+          MYSQL_USER: ci
+          MYSQL_PASSWORD: ci
+          MYSQL_DATABASE: ci
+        run: pytest -q
+
   sync-to-hub:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

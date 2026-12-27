@@ -400,10 +400,11 @@ Implemented:
 - `backend/app/services/input_service.py`
 - `backend/app/services/resume_intake_service.py`
 
-Current capabilities (30 routes total):
+Current capabilities (31 routes total):
 
 - `GET /health`
 - `POST /auth/register`, `POST /auth/login`, `GET /auth/me` (JWT-based recruiter/job-seeker accounts, see Authentication section below)
+- `POST /auth/guest`, `POST /auth/upgrade-guest` (one-click guest sessions, and turning one into a real account in place — see Guest access below)
 - `POST /rank-candidates` (batch ranking over pre-parsed JSON)
 - `POST /rerank-shortlist` (LLM shortlist reranking)
 - `GET /jobs/search`, `POST /jobs/events`, `GET /jobs/my-jobs`, `DELETE /jobs/events` (job seeker "search real jobs" feature + activity history — SerpApi/Bright Data primary, plus country-specific local job board scraping for SerpApi-unsupported countries; see below)
@@ -439,10 +440,23 @@ Current capabilities:
 
 Implemented:
 
-- `backend/app/auth_service.py` (JWT via PyJWT + bcrypt), `backend/app/schemas/auth.py`, `users` table (`role` is `recruiter` or `job_seeker`, one persona per account)
+- `backend/app/auth/` — `security.py` (JWT via PyJWT + bcrypt), `dependencies.py` (`get_current_claims`/`require_role`, with a 5-minute verified-role cache), `users_repository.py`; `backend/app/schemas/auth.py`; `users` table (`role` is `recruiter` or `job_seeker`, one persona per account)
 - `POST /auth/register`, `POST /auth/login`, `GET /auth/me`; `require_role` dependency gates recruiter-only and job-seeker-only routes
 - Individual-account tenancy: a recruiter's `screening_runs`/`pipeline_reviews` are scoped to their own `owner_id`, not shared with other recruiters even when they screen the same candidate (`candidates` stays a global table, matched by email — see its schema comment)
 - IDOR fix: job-seeker `candidate_id` (the localStorage-generated job-search identity) is validated against the authenticated account rather than trusted as a client-supplied value
+- **(Added 2026-12-24) Every route that parses documents or calls an LLM requires an account.** Recruiter-only: `/rank-candidates`, `/rerank-shortlist`, `/save-rankings` (now records `owner_id` — it used to write ownerless runs), `/upload/rank-candidates`, `/upload/parse/start`, `/upload/parse/status/{job_id}` (scoped to the recruiter who started the job). Any account: `/analyze-profile-gap`, `/tailor-resume`, `/upload/parse-jd`, `/upload/parse-resume`, `/upload/parse` (non-recruiters limited to one resume per call). Only `/health`, `/auth/*` and `/jobs/search` (logged-out browsing is deliberate) stay public.
+- **Rate limits** (`backend/app/rate_limit.py`, in-memory, single Uvicorn worker): login 10/15min per email + 30/15min per IP; register 5/hour per IP; guest creation 10/hour per IP + 200/hour site-wide; `/jobs/search` 30/10min per IP; LLM/parse routes 60/hour per account (20 for guests). Per-IP keys use the leftmost `X-Forwarded-For` entry, which is spoofable — they're a speed bump, backed by the unspoofable per-email/per-account/global limits. All limits are env-configurable (see `.env.example`).
+- Job-match quota now charges every job actually sent to the LLM (up to 25 per call), not just the `top_n` returned — previously `top_n=1` bought a full scoring call for 1 unit.
+
+### Guest access
+
+Implemented (2026-12-24/26):
+
+- `POST /auth/guest {role}` — creates a real throwaway `users` row (email `guest-<random>@guest.invalid`, random unusable password, display name "Guest"), so all existing `owner_id`/`user_id` scoping applies unchanged. No schema change: guests are identified by the reserved `.invalid` email domain plus a signed `guest: true` JWT claim. Guest tokens last 24h (vs. 7 days); `/auth/login` rejects guest emails.
+- Guests get smaller budgets: 20 LLM calls/hour, 25 job matches/day (`GUEST_JOB_MATCH_DAILY_LIMIT`).
+- `POST /auth/upgrade-guest` — turns the guest into a real account **in place** (sets email/password/name on the same `users.id`), so the saved resume, job history, shortlists and comments all carry over with nothing copied. The UPDATE only matches a still-guest row, so a stale guest token can't re-run it. An email that already has an account gets a 409 — merging guest work into an existing account is deliberately not supported.
+- Frontend: "Try as a guest recruiter / job seeker" on the login page (`GuestLoginButtons.tsx`); an inline "log in or continue as guest" prompt (`SignInPrompt.tsx`) on the job-seeker page and the job-search fit check, which logged-out visitors can still reach; a "Guest" badge with "Create account" (upgrades in place, role fixed to the guest's) and "Exit guest" in the nav.
+- Not done: deleting old guest rows (they accumulate); carrying over job history from *before* the guest session (fully logged-out browsing uses a localStorage UUID, not an account).
 
 ### Recruiter shortlist history and candidate comments
 
@@ -485,6 +499,8 @@ Implemented:
 - `conftest.py` at repo root so tests can import the top-level scripts as modules
 - `tests/_fakes.py` — a small fake Gemini client/response pair (no new mocking dependency) used to test the Gemini-calling functions without hitting the real API
 - Gemini-calling functions now have success + malformed-JSON test coverage: `education_match`, `experience_match`, `analyze_match`, `extract_structured_jd`, `batch_education_match`, `rerank_experience_relevance`
+- `tests/test_api_auth_guards.py` — real-JWT coverage (no dependency override) of route auth gating, guest login/upgrade, rate limits, and job-match quota accounting
+- **(Added 2026-12-27) Tests gate deploys**: the backend workflow runs `pytest` on Python 3.11 (matching the Dockerfile) with dummy secrets and an unreachable MySQL before pushing to the Space; the web-app workflow runs `npm test` before building. A failing test blocks the deploy. The suite is fully hermetic — it fakes every LLM/DB/HTTP call — so CI needs no real credentials.
 
 ## Current Completion Estimate
 
@@ -583,6 +599,8 @@ Not done (deliberately out of scope for now):
 
 ### Phase 5 - RAG and embeddings, only if useful
 
+(2026-12-27: a concrete need now exists — semantic skill matching and full-text job pre-ranking. See item 4 under Near-Term Priority.)
+
 Potential useful RAG features:
 
 - retrieve exact resume evidence chunks behind a score
@@ -612,9 +630,29 @@ Deliberately not done (would be redundant, not deferred-for-later):
 
 ## Near-Term Priority
 
-Phases 1-6 are done, plus the production DB migration to TiDB (including the full auth-era schema, confirmed applied 2026-08-04), authentication/multi-tenancy, recruiter shortlist history and comments, and the job seeker resume-tailoring/personalized-matches/profile-page/country-scraping features. What's left is lower-stakes polish rather than core product gaps:
+Phases 1-6 are done, plus the production DB migration to TiDB (including the full auth-era schema, confirmed applied 2026-08-04), authentication/multi-tenancy, recruiter shortlist history and comments, the job seeker resume-tailoring/personalized-matches/profile-page/country-scraping features, and (Dec 2026) route auth/rate limiting and guest access. Plan as of 2026-12-27, each item checked against the code first:
 
-> UI/UX polish and demo assets. Phase 5 (RAG/embeddings) remains explicitly deferred with no concrete need identified yet.
+**A. Housekeeping** — done 2026-12-27: guest/auth commits pushed, this doc updated, local `.venv` rebuilt on Python 3.11 to match the Dockerfile and CI (`lxml<6` has no Python 3.14 wheel on Windows, so a 3.14 venv can't install `requirements.txt`).
+
+**B. Safety net** — done 2026-12-27: tests gate both deploys (see Automated tests).
+
+**C. Demo quality** (~1 day) — what someone arriving from a resume link actually sees
+1. Sample data for guests — not built. A new guest recruiter currently lands on an empty dashboard; seed a sample JD, ~6 resumes from `synthetic_candidates.json` (today only the benchmarks use it) and one finished shortlist. A new guest job seeker gets a sample saved resume so Matches works immediately.
+2. Tailored resume download as .docx (PDF optional) — not built; only "Download .txt" and copy-to-clipboard exist (`TailorResumePanel.tsx`).
+
+**D. Cost and speed** (~½ day)
+3. Cache job search results and match scores — partly built: only related-title expansions are cached (`query_expansions`). Results and LLM match scores are re-fetched and re-scored every time, against SerpApi's 250/month free tier. Add a results cache keyed on (query, location, country) with a 6-24h TTL, plus a per-(user, job) score cache. Prerequisite for job alerts.
+
+**E. Headline feature** (2-3 days) — Phase 5, now with a concrete need
+4. Embedding-based skill matching — partly built: `llm_parser.py` normalizes skill names ("JS" → "JavaScript") and resume tailoring surfaces skills demonstrated in prose, but matching is still exact-string after normalization ("REST APIs" vs. "API development" misses), and job matching truncates descriptions to 600 chars, losing requirements. Plan: a small sentence-transformers model on CPU (torch is already in the image for Docling) to pre-rank jobs on full text before LLM scoring, and for semantic skill matching. Add ESCO ontology mapping only if the existing benchmark suite shows a gain.
+
+**F. Features — pick by interest** (~1 day each, none built)
+5. Cover letter generation, reusing the tailoring inputs (JD + resume + gap analysis).
+6. Application tracker stages — partly built: My Jobs has liked/applied with a "did you apply?" confirmation; add saved → applied → interview → offer/rejected, notes and dates (extends `candidate_job_events`).
+7. Recruiter interview questions generated from each shortlisted candidate's gaps and weak evidence.
+8. Job alerts — saved search, daily run, email for new high-scoring jobs. Heaviest (scheduler + email); depends on 3.
+
+**Backlog**: delete guest accounts older than 7 days; store parsed candidates in MySQL (Phase 2 leftover); score contribution view (Phase 4, out of scope); folder-parsing CLI (Phase 2 leftover).
 
 ## Notes for Recruiter/LinkedIn Positioning
 
