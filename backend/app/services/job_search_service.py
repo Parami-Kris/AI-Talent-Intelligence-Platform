@@ -14,7 +14,9 @@ from backend.app.query_expansion_repository import get_cached_expansion, save_ex
 SERPAPI_BASE_URL = "https://serpapi.com/search"
 BRIGHT_DATA_REQUEST_URL = "https://api.brightdata.com/request"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODEL = "llama-3.1-8b-instant"
+# llama-3.1-8b-instant was retired by Groq - see llm_provider.GROQ_MODEL.
+# The small model is plenty for listing a few related job titles.
+GROQ_MODEL = os.environ.get("GROQ_EXPANSION_MODEL", "openai/gpt-oss-20b")
 MAX_RELATED_TITLES = 3
 
 

@@ -13,7 +13,11 @@ MISTRAL_BASE_URL = "https://api.mistral.ai/v1/chat/completions"
 MISTRAL_MODEL = "mistral-small-2506"
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODEL = "llama-3.1-8b-instant"
+# llama-3.1-8b-instant was retired by Groq (404 model_not_found, found
+# 2026-12-27), which silently broke this whole fallback. gpt-oss-120b supports
+# json_object mode and responds in well under a second; env-overridable so
+# the next retirement is a config change, not a deploy.
+GROQ_MODEL = os.environ.get("GROQ_CHAT_MODEL", "openai/gpt-oss-120b")
 
 
 def _call_mistral(prompt: str, max_tokens: int) -> dict | None:
