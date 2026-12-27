@@ -77,6 +77,34 @@ export function postForm<T>(path: string, form: FormData): Promise<T> {
   return request<T>(path, { method: 'POST', body: form })
 }
 
+// For endpoints that return a file rather than JSON. Errors still come back
+// as JSON, so they go through the same ApiError path as everything else.
+export async function postJsonForBlob(path: string, body: unknown): Promise<Blob> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE_URL}${path}`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(0, `Could not reach the API at ${BASE_URL} — is the backend running?`)
+  }
+
+  if (!response.ok) {
+    let detail: unknown = response.statusText
+    try {
+      const errorBody = await response.json()
+      detail = errorBody.detail ?? errorBody
+    } catch {
+      // not JSON; keep statusText
+    }
+    throw new ApiError(response.status, detail)
+  }
+
+  return response.blob()
+}
+
 export function putJson<T>(path: string, body: unknown): Promise<T> {
   return request<T>(path, {
     method: 'PUT',

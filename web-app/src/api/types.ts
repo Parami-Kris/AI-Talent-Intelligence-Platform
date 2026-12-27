@@ -223,10 +223,26 @@ export interface TailorResumePayload {
   target_role?: string | null
 }
 
+export interface TailoredResume {
+  name?: string | null
+  email?: string | null
+  phone?: string | null
+  summary?: string | null
+  skills: string[]
+  experience: { job_title?: string | null; company?: string | null; duration?: string | null; bullets: string[] }[]
+  projects: { name?: string | null; technologies: string[]; bullets: string[] }[]
+  education: { degree?: string | null; institution?: string | null; year?: string | null }[]
+  certifications: string[]
+}
+
 export interface TailorResumeResponse {
   tailored_resume_text: string | null
+  // Null when only unstructured text came back - .docx/.pdf need the structure.
+  tailored_resume: TailoredResume | null
   summary_of_changes: string[]
 }
+
+export type ResumeExportFormat = 'docx' | 'pdf'
 
 export interface JobSearchResponse {
   count: number

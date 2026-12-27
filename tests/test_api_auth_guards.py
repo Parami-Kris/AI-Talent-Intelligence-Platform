@@ -348,3 +348,24 @@ def test_a_stale_guest_token_cannot_upgrade_the_same_account_twice():
 
     assert first.status_code == 200
     assert second.status_code == 409
+
+
+def test_resume_export_requires_login():
+    response = client.post("/tailor-resume/export", json={"resume": {"name": "A"}, "format": "pdf"})
+    assert response.status_code == 401
+
+
+def test_resume_export_returns_a_downloadable_file():
+    headers = _headers_for("job_seeker")
+    resume = {"name": "Sam Lee", "summary": "Engineer.", "skills": ["Python"]}
+
+    docx = client.post("/tailor-resume/export", headers=headers, json={"resume": resume, "format": "docx"})
+    pdf = client.post("/tailor-resume/export", headers=headers, json={"resume": resume, "format": "pdf"})
+
+    assert docx.status_code == 200
+    assert docx.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert docx.headers["content-disposition"] == 'attachment; filename="Sam-Lee-tailored-resume.docx"'
+    assert docx.content[:2] == b"PK"
+    assert pdf.status_code == 200
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.content.startswith(b"%PDF")

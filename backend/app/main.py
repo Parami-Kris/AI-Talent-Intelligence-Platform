@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import uuid4
 
 import mysql.connector
-from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.types import Command
 
@@ -43,6 +43,7 @@ from backend.app.schemas.comments import CommentCreateRequest, CommentListRespon
 from backend.app.schemas.job_seeker_profile import ResumeResponse, SaveResumeRequest
 from backend.app.schemas.jobs import JobEventRequest, JobEventResponse, JobSearchResponse, MyJobsResponse
 from backend.app.schemas.matches import (
+    ExportResumeRequest,
     JobMatchesResponse,
     TailorResumeRequest,
     TailorResumeResponse,
@@ -371,6 +372,33 @@ def tailor_resume_endpoint(request: TailorResumeRequest, current_user: dict = De
     from backend.app.services.resume_tailoring_service import tailor_resume
 
     return tailor_resume(jd=request.jd, candidate=request.candidate, target_role=request.target_role)
+
+
+_EXPORT_MEDIA_TYPES = {
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pdf": "application/pdf",
+}
+
+
+@app.post("/tailor-resume/export")
+def export_tailored_resume(request: ExportResumeRequest, current_user: dict = Depends(get_current_claims)):
+    """Renders a /tailor-resume result to .docx or .pdf. Stateless - the
+    client sends back the structured resume it already has, so nothing is
+    stored and no LLM is called (hence a plain per-account limit rather than
+    the LLM budget).
+    """
+    from backend.app.services.resume_export_service import build_docx, build_pdf, export_filename
+
+    rate_limit.hit(f"export:user:{current_user['id']}", limit=120, window_seconds=3600)
+
+    resume = request.resume.model_dump()
+    content = build_docx(resume) if request.format == "docx" else build_pdf(resume)
+    filename = export_filename(resume, request.format)
+    return Response(
+        content=content,
+        media_type=_EXPORT_MEDIA_TYPES[request.format],
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.post("/save-rankings", response_model=SaveRankingsResponse)

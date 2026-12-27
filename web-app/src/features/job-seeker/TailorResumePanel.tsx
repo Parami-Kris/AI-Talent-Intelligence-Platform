@@ -1,9 +1,25 @@
 import { useState } from 'react'
 import { ApiError, detailMessage } from '../../api/client'
-import { tailorResume } from '../../api/endpoints'
-import type { Candidate, Jd, TailorResumeResponse } from '../../api/types'
+import { exportTailoredResume, tailorResume } from '../../api/endpoints'
+import type { Candidate, Jd, ResumeExportFormat, TailorResumeResponse } from '../../api/types'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { LoadingSpinner } from '../../components/LoadingSpinner'
+
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+// Mirrors the backend's export_filename, so the saved file is named the same
+// whichever way it's downloaded.
+function fileName(name: string | null | undefined, extension: string) {
+  const slug = (name ?? '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  return slug ? `${slug}-tailored-resume.${extension}` : `tailored-resume.${extension}`
+}
 
 interface TailorResumePanelProps {
   jd: Jd
@@ -15,6 +31,7 @@ export function TailorResumePanel({ jd, candidate, targetRole }: TailorResumePan
   const [phase, setPhase] = useState<'idle' | 'loading' | 'done'>('idle')
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<TailorResumeResponse | null>(null)
+  const [exporting, setExporting] = useState<ResumeExportFormat | null>(null)
 
   const handleTailor = async () => {
     setError(null)
@@ -40,16 +57,27 @@ export function TailorResumePanel({ jd, candidate, targetRole }: TailorResumePan
     }
   }
 
-  const handleDownload = () => {
+  const handleDownloadText = () => {
     if (!result?.tailored_resume_text) return
-    const blob = new Blob([result.tailored_resume_text], { type: 'text/plain' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'tailored-resume.txt'
-    link.click()
-    URL.revokeObjectURL(url)
+    saveBlob(new Blob([result.tailored_resume_text], { type: 'text/plain' }), fileName(candidate.name, 'txt'))
   }
+
+  const handleExport = async (format: ResumeExportFormat) => {
+    if (!result?.tailored_resume) return
+    setError(null)
+    setExporting(format)
+    try {
+      const blob = await exportTailoredResume(result.tailored_resume, format)
+      saveBlob(blob, fileName(result.tailored_resume.name, format))
+    } catch (err) {
+      setError(err instanceof ApiError ? detailMessage(err.detail) : `Failed to create the .${format} file.`)
+    } finally {
+      setExporting(null)
+    }
+  }
+
+  const buttonClass =
+    'rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:hover:bg-gray-800'
 
   if (phase === 'done' && result) {
     return (
@@ -83,21 +111,37 @@ export function TailorResumePanel({ jd, candidate, targetRole }: TailorResumePan
           {result.tailored_resume_text}
         </pre>
 
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
-          >
+        {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={handleCopy} className={buttonClass}>
             Copy
           </button>
-          <button
-            type="button"
-            onClick={handleDownload}
-            className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
-          >
-            Download .txt
-          </button>
+          {result.tailored_resume ? (
+            <>
+              <button
+                type="button"
+                disabled={exporting !== null}
+                onClick={() => void handleExport('docx')}
+                className={buttonClass}
+              >
+                {exporting === 'docx' ? 'Preparing .docx…' : 'Download .docx'}
+              </button>
+              <button
+                type="button"
+                disabled={exporting !== null}
+                onClick={() => void handleExport('pdf')}
+                className={buttonClass}
+              >
+                {exporting === 'pdf' ? 'Preparing .pdf…' : 'Download .pdf'}
+              </button>
+            </>
+          ) : (
+            // Only unstructured text came back - nothing to lay out as a document.
+            <button type="button" onClick={handleDownloadText} className={buttonClass}>
+              Download .txt
+            </button>
+          )}
         </div>
       </div>
     )

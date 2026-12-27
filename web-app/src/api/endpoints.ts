@@ -1,4 +1,4 @@
-import { deleteJson, getJson, patchJson, postForm, postJson, putJson } from './client'
+import { deleteJson, getJson, patchJson, postForm, postJson, postJsonForBlob, putJson } from './client'
 import type {
   Candidate,
   CandidateComment,
@@ -19,10 +19,12 @@ import type {
   ProfileGapRequest,
   ProfileGapResponse,
   RegisterPayload,
+  ResumeExportFormat,
   RunDetail,
   RunListResponse,
   SavedResumeResponse,
   SaveResumePayload,
+  TailoredResume,
   TailorResumePayload,
   TailorResumeResponse,
   TokenResponse,
@@ -143,6 +145,10 @@ export function analyzeProfileGap(payload: ProfileGapRequest): Promise<ProfileGa
 
 export function tailorResume(payload: TailorResumePayload): Promise<TailorResumeResponse> {
   return postJson<TailorResumeResponse>('/tailor-resume', payload)
+}
+
+export function exportTailoredResume(resume: TailoredResume, format: ResumeExportFormat): Promise<Blob> {
+  return postJsonForBlob('/tailor-resume/export', { resume, format })
 }
 
 export function getJobMatches(
