@@ -636,8 +636,8 @@ Phases 1-6 are done, plus the production DB migration to TiDB (including the ful
 
 **B. Safety net** — done 2026-12-27: tests gate both deploys (see Automated tests).
 
-**C. Demo quality** (~1 day) — what someone arriving from a resume link actually sees
-1. Sample data for guests — not built. A new guest recruiter currently lands on an empty dashboard; seed a sample JD, ~6 resumes from `synthetic_candidates.json` (today only the benchmarks use it) and one finished shortlist. A new guest job seeker gets a sample saved resume so Matches works immediately.
+**C. Job seeker output** (~½ day)
+1. ~~Sample data for guests~~ — decided against (2026-12-27): real users bring their own JD/resumes, and showing the recruiter flow to people evaluating the project is the demo video's job, not the site's. A "how it works" walkthrough of the recruiter stage may be added later.
 2. Tailored resume download as .docx (PDF optional) — not built; only "Download .txt" and copy-to-clipboard exist (`TailorResumePanel.tsx`).
 
 **D. Cost and speed** (~½ day)
