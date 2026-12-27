@@ -8,11 +8,11 @@ from backend.app.services.llm_provider import chat_completion_json
 # one request scores rather than fanning out multiple LLM calls per search.
 JOB_MATCH_BATCH_CAP = 25
 
-# Neither Mistral's nor Groq's exact daily ceiling is fully confirmed (Mistral
-# doesn't publish one; Groq's is shared org-wide, not per-user) - rather than
+# Neither Groq's nor Gemini's exact daily ceiling is fully confirmed (Gemini's
+# free tier only shows it in AI Studio; both are shared org-wide, not per-user) - rather than
 # derive a precise number from incomplete data, this is a plain configurable
 # constant enforced by our own job_match_usage table. Bump via env var if real
-# usage data says otherwise; the Mistral->Groq fallback in llm_provider.py is
+# usage data says otherwise; the Groq->Gemini fallback in llm_provider.py is
 # the actual safety net if a provider's true ceiling is lower than expected.
 JOB_MATCH_DAILY_LIMIT = int(os.environ.get("JOB_MATCH_DAILY_LIMIT", "100"))
 # Guests are one click to create, so they get roughly one full scoring batch.

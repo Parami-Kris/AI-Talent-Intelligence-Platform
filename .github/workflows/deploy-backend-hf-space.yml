@@ -40,7 +40,6 @@ jobs:
         env:
           GOOGLE_API_KEY: ci-dummy
           GROQ_API_KEY: ci-dummy
-          MISTRAL_API_KEY: ci-dummy
           SERP_API_KEY: ci-dummy
           BRIGHT_DATA_API_KEY: ci-dummy
           BRIGHT_DATA_SERP_ZONE: ci-dummy

@@ -136,7 +136,7 @@ def _user_response(user: dict) -> UserResponse:
 
 
 # Every route that parses documents or calls an LLM spends shared, org-wide
-# Gemini/Mistral/Groq quota, so each is gated behind an account (guest
+# Gemini/Groq quota, so each is gated behind an account (guest
 # accounts included) and a per-account hourly budget. Guests get a smaller
 # one since anyone can mint a guest account in one click.
 LLM_HOURLY_LIMIT = int(os.environ.get("LLM_HOURLY_LIMIT", "60"))
