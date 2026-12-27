@@ -56,7 +56,7 @@ Current:
 
 Potential later additions:
 
-- sentence-transformers for embeddings
+- sentence-transformers for embeddings (evaluated 2026-12-27, not in production - see Near-Term Priority item 4)
 - RAG for evidence retrieval and recruiter Q&A
 - clustering for talent segmentation
 - SHAP or simpler contribution explanations for explainability
@@ -400,7 +400,7 @@ Implemented:
 - `backend/app/services/input_service.py`
 - `backend/app/services/resume_intake_service.py`
 
-Current capabilities (31 routes total):
+Current capabilities (32 routes total):
 
 - `GET /health`
 - `POST /auth/register`, `POST /auth/login`, `GET /auth/me` (JWT-based recruiter/job-seeker accounts, see Authentication section below)
@@ -410,6 +410,7 @@ Current capabilities (31 routes total):
 - `GET /jobs/search`, `POST /jobs/events`, `GET /jobs/my-jobs`, `DELETE /jobs/events` (job seeker "search real jobs" feature + activity history — SerpApi/Bright Data primary, plus country-specific local job board scraping for SerpApi-unsupported countries; see below)
 - `POST /analyze-profile-gap` (job seeker qualification-gap analysis)
 - `POST /tailor-resume` (LLM resume tailoring for a specific job, see below)
+- `POST /tailor-resume/export` (renders a tailored resume as .docx or .pdf)
 - `POST /save-rankings` (persist a ranking payload to MySQL)
 - `POST /upload/rank-candidates` (multipart upload: one JD file + multiple resume files, parses each via Docling/Gemini, ranks the batch, and reports per-resume parse failures without stopping the batch)
 - `POST /upload/parse-jd`, `POST /upload/parse-resume`, `POST /upload/parse`, `POST /upload/parse/start`, `GET /upload/parse/status/{job_id}` (single-document parsing, sync and background-tracked)
@@ -515,6 +516,7 @@ Major missing pieces:
 
 ## Known Issues
 
+- (Resolved 2026-12-27) Job-seeker LLM features were silently degraded: Groq retired `llama-3.1-8b-instant` (404) and Mistral's Free plan stopped including API calls (402 `billing_no_api_budget_configured`). Groq now uses `openai/gpt-oss-120b`/`gpt-oss-20b` (env-overridable) and Mistral was replaced by a Gemini fallback on a second Google account's key (`GOOGLE_API_KEY_2`). Groq's free tier on this key is 100 requests/day and 8K tokens/min per model.
 - (Resolved) The repo previously had no commits. It now has an initial commit and is pushed to `https://github.com/Parami-Kris/AI-Talent-Intelligence-Platform`.
 - (Resolved) The LangGraph pipeline's resume step used to depend on an in-memory checkpointer that wouldn't survive a process restart. Fixed via a durable `pipeline_reviews` MySQL table — see the LangGraph section above.
 - (Resolved) Render's free tier couldn't run the backend — Docling's dependency chain (`torch`/`transformers`/`docling-ibm-models`) is too heavy for its 512MB RAM / 0.1 CPU, causing either OOM kills or startup timeouts. Moved backend hosting to Hugging Face Spaces (Docker SDK), which has much more headroom on its free CPU tier.
@@ -599,7 +601,7 @@ Not done (deliberately out of scope for now):
 
 ### Phase 5 - RAG and embeddings, only if useful
 
-(2026-12-27: a concrete need now exists — semantic skill matching and full-text job pre-ranking. See item 4 under Near-Term Priority.)
+(2026-12-27: evaluated for semantic skill matching and job pre-ranking; both switched off - see item 4 under Near-Term Priority.)
 
 Potential useful RAG features:
 
@@ -638,13 +640,13 @@ Phases 1-6 are done, plus the production DB migration to TiDB (including the ful
 
 **C. Job seeker output** (~½ day)
 1. ~~Sample data for guests~~ — decided against (2026-12-27): real users bring their own JD/resumes, and showing the recruiter flow to people evaluating the project is the demo video's job, not the site's. A "how it works" walkthrough of the recruiter stage may be added later.
-2. Tailored resume download as .docx (PDF optional) — not built; only "Download .txt" and copy-to-clipboard exist (`TailorResumePanel.tsx`).
+2. ~~Tailored resume download as .docx (PDF optional)~~ — done 2026-12-27: `POST /tailor-resume/export` renders the structured `tailored_resume` as .docx (python-docx) or PDF (fpdf2 + bundled DejaVu fonts); `TailorResumePanel.tsx` offers Copy, Download .docx and Download .pdf, falling back to .txt for older plain-text results.
 
 **D. Cost and speed** (~½ day)
-3. Cache job search results and match scores — partly built: only related-title expansions are cached (`query_expansions`). Results and LLM match scores are re-fetched and re-scored every time, against SerpApi's 250/month free tier. Add a results cache keyed on (query, location, country) with a 6-24h TTL, plus a per-(user, job) score cache. Prerequisite for job alerts.
+3. ~~Cache job search results and match scores~~ — done 2026-12-27: `job_cache_repository.py` adds `job_search_cache` (per search term, 12h TTL, `JOB_SEARCH_CACHE_TTL_HOURS`) and `job_match_scores` (per user + resume hash + job, 7-day TTL, `JOB_MATCH_SCORE_TTL_HOURS`); tables self-create on first use. Revisiting matches costs no LLM calls or quota; editing the resume re-scores.
 
 **E. Headline feature** (2-3 days) — Phase 5, now with a concrete need
-4. Embedding-based skill matching — partly built: `llm_parser.py` normalizes skill names ("JS" → "JavaScript") and resume tailoring surfaces skills demonstrated in prose, but matching is still exact-string after normalization ("REST APIs" vs. "API development" misses), and job matching truncates descriptions to 600 chars, losing requirements. Plan: a small sentence-transformers model on CPU (torch is already in the image for Docling) to pre-rank jobs on full text before LLM scoring, and for semantic skill matching. Add ESCO ontology mapping only if the existing benchmark suite shows a gain.
+4. ~~Embedding-based skill matching~~ — evaluated 2026-12-27 and **switched off**. Semantic skill matching was rejected: no similarity threshold separates synonyms from look-alikes (bge-small: `Java`~`JavaScript` 0.83), and skill matching feeds hard eligibility. Embedding pre-ranking of the job-match pool works on clean data but cost ~23s model load + 6-8s per request on a laptop (worse on HF's free CPU), degraded badly on realistic boilerplate (17 mis-ordered pairs in one case), and only picks which 25 of ~40 results get scored. `backend/app/services/embedding_service.py` is kept and unit-tested but not called by any route, and `sentence-transformers` is not in `requirements.txt`; evidence in `benchmarks/run_embedding_eval.py`, `benchmarks/embedding_report.md` and `benchmarks/README.md`. Remaining real problem: job matching only sends the LLM the first 600 chars of each description - next fix is to send the requirements/qualifications section within the same budget.
 
 **F. Features — pick by interest** (~1 day each, none built)
 5. Cover letter generation, reusing the tailoring inputs (JD + resume + gap analysis).

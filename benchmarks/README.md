@@ -67,3 +67,36 @@ neighborhood, not reproducing one "correct" number. `tests/test_matcher.py` and
 `tests/test_shortlist_reranker.py` still separately cover the parsing/fallback
 behavior of these same LLM calls with mocked responses - this benchmark is the
 complement that checks judgment quality with the real model.
+
+## Embedding evaluation (opt-in)
+
+`benchmarks/embedding_scenarios.py` + `run_embedding_eval.py`, results in
+`benchmarks/embedding_report.md`. Loads real sentence-transformers models
+(downloaded on first run), so it's opt-in and not part of pytest/CI:
+
+```bash
+pip install sentence-transformers
+python -m benchmarks.run_embedding_eval --report benchmarks/embedding_report.md
+```
+
+It answers two separate questions for `all-MiniLM-L6-v2` and `bge-small-en-v1.5`:
+
+- **Can embeddings of bare skill names back semantic skill matching?** No - not
+  safely. 20 true synonyms (`k8s`/`Kubernetes`, `Postgres`/`PostgreSQL`, ...) vs
+  20 look-alikes (`Java`/`JavaScript`, `React`/`React Native`, `Frontend`/`Backend`, ...):
+  no threshold catches most synonyms without also passing look-alikes. MiniLM at
+  0.85 catches 1/20 synonyms; bge-small at 0.75 catches 15/20 but also 8/20
+  look-alikes, including `Java`~`JavaScript` at 0.83. Skill matching feeds hard
+  eligibility, so a false match there would wrongly pass a candidate on a
+  must-have - so `pipeline/matcher.py` stays exact-match (after LLM
+  normalization at parse time).
+- **Can whole-resume vs whole-job similarity pre-rank job matches?** Only on
+  clean data, and not cheaply enough to ship. On two hand-labeled cases (8 and 7
+  jobs, good/partial/poor) MiniLM ordered every good fit above every partial
+  above every poor fit; bge-small mis-ordered two pairs. But with realistic
+  descriptions (benefits, company blurb) the ML-engineer case dropped to 17
+  mis-ordered pairs, and ranking ~40 jobs took 6-8s on a laptop after a ~23s
+  model load (int8 quantisation saved ~2%). It would only choose which 25 of ~40
+  search results the LLM scores, so `backend/app/services/embedding_service.py`
+  is kept, unit-tested, but **switched off** - no route calls it and
+  `sentence-transformers` is not in `requirements.txt`.
