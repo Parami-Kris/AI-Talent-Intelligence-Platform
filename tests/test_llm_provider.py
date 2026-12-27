@@ -1,25 +1,25 @@
 from backend.app.services import llm_provider
 
 
-def test_chat_completion_json_returns_mistral_result_without_calling_groq(monkeypatch):
+def test_chat_completion_json_returns_groq_result_without_calling_mistral(monkeypatch):
     calls = []
-    monkeypatch.setattr(llm_provider, "_call_mistral", lambda *a, **k: calls.append("mistral") or {"ok": True})
-    monkeypatch.setattr(llm_provider, "_call_groq", lambda *a, **k: calls.append("groq") or {"ok": False})
+    monkeypatch.setattr(llm_provider, "_call_groq", lambda *a, **k: calls.append("groq") or {"ok": True})
+    monkeypatch.setattr(llm_provider, "_call_mistral", lambda *a, **k: calls.append("mistral") or {"ok": False})
 
     result = llm_provider.chat_completion_json("prompt")
 
-    assert calls == ["mistral"]
+    assert calls == ["groq"]
     assert result == {"ok": True}
 
 
-def test_chat_completion_json_falls_back_to_groq_when_mistral_fails(monkeypatch):
+def test_chat_completion_json_falls_back_to_mistral_when_groq_fails(monkeypatch):
     calls = []
-    monkeypatch.setattr(llm_provider, "_call_mistral", lambda *a, **k: calls.append("mistral") or None)
-    monkeypatch.setattr(llm_provider, "_call_groq", lambda *a, **k: calls.append("groq") or {"ok": True})
+    monkeypatch.setattr(llm_provider, "_call_groq", lambda *a, **k: calls.append("groq") or None)
+    monkeypatch.setattr(llm_provider, "_call_mistral", lambda *a, **k: calls.append("mistral") or {"ok": True})
 
     result = llm_provider.chat_completion_json("prompt")
 
-    assert calls == ["mistral", "groq"]
+    assert calls == ["groq", "mistral"]
     assert result == {"ok": True}
 
 

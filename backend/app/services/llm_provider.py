@@ -4,6 +4,9 @@ import os
 import httpx
 
 MISTRAL_BASE_URL = "https://api.mistral.ai/v1/chat/completions"
+# Mistral is now the fallback: since late 2026 its Free plan no longer includes
+# API calls (402 billing_no_api_budget_configured unless pay-as-you-go is
+# enabled), so Groq is primary. Kept so enabling Mistral billing needs no deploy.
 # Pinned to this exact dated snapshot deliberately - the account this was set up
 # against showed a 20x higher TPM ceiling on mistral-small-2506 than on the newer
 # mistral-small-2603 (2,250,000 vs 50,000, confirmed via the Mistral Admin
@@ -72,14 +75,14 @@ def _call_groq(prompt: str, max_tokens: int) -> dict | None:
 
 def chat_completion_json(prompt: str, max_tokens: int = 2000) -> dict | None:
     """Shared provider for the job-matching and resume-tailoring features:
-    Mistral first (primary, see MISTRAL_MODEL comment above), Groq as fallback
-    if Mistral errors, has no key configured, or its response doesn't parse as
+    Groq first (primary), Mistral as fallback if Groq errors (e.g. free-tier
+    rate limit), has no key configured, or its response doesn't parse as
     JSON. Returns None (never raises) if both fail or neither key is set, so
     callers degrade gracefully the same way job_search_service.py's Groq query
     expansion already does - a missing/failed LLM call skips the feature, not
     the whole request.
     """
-    result = _call_mistral(prompt, max_tokens)
+    result = _call_groq(prompt, max_tokens)
     if result is not None:
         return result
-    return _call_groq(prompt, max_tokens)
+    return _call_mistral(prompt, max_tokens)

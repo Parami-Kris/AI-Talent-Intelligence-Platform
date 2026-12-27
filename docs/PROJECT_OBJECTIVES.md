@@ -477,7 +477,7 @@ Implemented:
 
 Implemented:
 
-- `backend/app/services/llm_provider.py` — shared Mistral-primary/Groq-fallback JSON chat helper (`mistral-small-2506` pinned to the exact snapshot; the newer `-2603` snapshot has a 20x lower free-tier TPM ceiling on the same account)
+- `backend/app/services/llm_provider.py` — shared Groq-primary (`openai/gpt-oss-120b`, `GROQ_CHAT_MODEL`)/Mistral-fallback JSON chat helper. Mistral was primary until 2026-12-27, when its Free plan stopped including API calls (402 `billing_no_api_budget_configured` unless pay-as-you-go is enabled); it stays as a fallback (`mistral-small-2506`) so enabling billing needs no deploy
 - `backend/app/services/resume_tailoring_service.py` + `POST /tailor-resume` — rewrites summary/experience emphasis for a specific job, grounded in the existing deterministic gap analysis so it can't fabricate experience; also surfaces skills genuinely demonstrated in experience/projects prose but missing from the skills section (contextual read, not keyword matching — e.g. "built REST APIs with Flask" surfaces Flask even if "Flask" never appears in the skills list)
 - `backend/app/services/job_matching_service.py` + `GET /job-seeker/matches` — scores a pooled job search against the user's saved resume with match%, sorted best-first; `job_match_usage` table enforces a per-user daily quota (default 100/day, `JOB_MATCH_DAILY_LIMIT` env var) since Mistral/Groq quotas are shared org-wide, not per-user
 - `web-app/src/features/job-seeker/MatchesPage.tsx`, `TailorResumePanel.tsx` — job-seeker-only nav section; each matched job shows "Tailor my resume" rather than the full gap-analysis flow, since the match% already substitutes for it
