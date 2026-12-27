@@ -9,6 +9,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from backend.app.candidate_job_events_repository import get_recommended_query, log_event
+from backend.app.job_cache_repository import get_cached_searches, save_searches, search_cache_key
 from backend.app.query_expansion_repository import get_cached_expansion, save_expansion
 
 SERPAPI_BASE_URL = "https://serpapi.com/search"
@@ -477,24 +478,52 @@ def search_jobs(
     related_titles = expand_query(query)
     all_queries = [query] + [title for title in related_titles if title.strip().lower() != query.strip().lower()]
 
+    # Cached per term, not per whole query: related titles overlap heavily
+    # between searches ("ML Engineer" and "Machine Learning Engineer" share
+    # expansions), so per-term entries get reused far more. One lookup query
+    # for all terms, done here rather than inside the worker threads below, so
+    # parallel searches can't exhaust the small DB connection pool.
+    cache_keys = {
+        term: search_cache_key(term, location, country, results_per_page, primary_source) for term in all_queries
+    }
+    try:
+        cached = get_cached_searches(list(cache_keys.values()))
+    except Exception:
+        cached = {}  # cache is best-effort - a DB problem just means a live search
+    batches_by_term = {term: cached[key] for term, key in cache_keys.items() if key in cached}
+    uncached_terms = [term for term in all_queries if term not in batches_by_term]
+
     # Each search term is an independent, slow (multi-second) HTTP call - run them
     # concurrently instead of sequentially, or total latency stacks up linearly
     # (confirmed live: ~15s sequential for 4 terms vs. ~5s, the slowest single call,
     # in parallel).
-    with ThreadPoolExecutor(max_workers=len(all_queries)) as executor:
-        batches = executor.map(
-            lambda term: _search_one_term(term, location, country, results_per_page, primary_source), all_queries
-        )
+    if uncached_terms:
+        with ThreadPoolExecutor(max_workers=len(uncached_terms)) as executor:
+            fresh = dict(
+                zip(
+                    uncached_terms,
+                    executor.map(
+                        lambda term: _search_one_term(term, location, country, results_per_page, primary_source),
+                        uncached_terms,
+                    ),
+                )
+            )
+        batches_by_term.update(fresh)
+        try:
+            # Empty batches aren't cached - see save_searches.
+            save_searches({cache_keys[term]: batch for term, batch in fresh.items() if batch})
+        except Exception:
+            pass
 
-        seen: set[tuple[str, str]] = set()
-        results: list[dict] = []
-        for batch in batches:
-            for job in batch:
-                key = (job["source"], job["id"])
-                if key in seen:
-                    continue
-                seen.add(key)
-                results.append(job)
+    seen: set[tuple[str, str]] = set()
+    results: list[dict] = []
+    for term in all_queries:  # original order, so the user's own query's results lead
+        for job in batches_by_term.get(term) or []:
+            key = (job["source"], job["id"])
+            if key in seen:
+                continue
+            seen.add(key)
+            results.append(job)
 
     return {
         "count": len(results),

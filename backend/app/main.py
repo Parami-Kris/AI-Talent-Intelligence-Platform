@@ -751,6 +751,7 @@ def get_job_matches(
     top_n: int = 10,
     current_user: dict = Depends(require_role("job_seeker")),
 ):
+    from backend.app.job_cache_repository import get_cached_scores, job_key, resume_hash, save_scores
     from backend.app.job_match_usage_repository import get_today_usage, increment_usage
     from backend.app.job_seeker_profile_repository import get_resume
     from backend.app.services.job_matching_service import (
@@ -767,15 +768,11 @@ def get_job_matches(
     daily_limit = GUEST_JOB_MATCH_DAILY_LIMIT if current_user.get("is_guest") else JOB_MATCH_DAILY_LIMIT
     used_today = get_today_usage(current_user["id"])
     remaining = max(daily_limit - used_today, 0)
-    if remaining <= 0:
-        raise HTTPException(
-            status_code=429,
-            detail="You've reached today's job-matching limit. Try again tomorrow.",
-        )
 
-    # Server-side clamp, not just a UI hint - matches the daily quota and per-
-    # request batch cap regardless of what the client asked for.
-    capped_top_n = max(1, min(top_n, JOB_MATCH_BATCH_CAP, remaining))
+    # Server-side clamp, not just a UI hint. Not clamped by the remaining
+    # quota any more: cached scores below are free, so someone out of quota
+    # can still revisit matches they've already paid for.
+    capped_top_n = max(1, min(top_n, JOB_MATCH_BATCH_CAP))
 
     try:
         search_result = search_jobs_service(
@@ -788,21 +785,53 @@ def get_job_matches(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    # The quota is charged for every job actually sent to the LLM, not just
-    # the top_n returned - charging only the returned count let top_n=1 buy a
-    # full 25-job scoring call for 1 unit of quota. Scoring is also capped to
-    # what's left of the quota, so the final call of the day can't overshoot.
-    jobs_to_score = search_result["results"][: min(JOB_MATCH_BATCH_CAP, remaining)]
-    scored = score_jobs_for_resume(resume["parsed_resume"], jobs_to_score)
+    parsed_resume = resume["parsed_resume"]
+    pool = search_result["results"][:JOB_MATCH_BATCH_CAP]
+    digest = resume_hash(parsed_resume)
+    try:
+        cached_scores = get_cached_scores(current_user["id"], digest, [job_key(job) for job in pool])
+    except Exception:
+        cached_scores = {}  # best-effort - a DB problem just means re-scoring
+
+    uncached = [job for job in pool if job_key(job) not in cached_scores]
+    if uncached and remaining <= 0 and not cached_scores:
+        raise HTTPException(
+            status_code=429,
+            detail="You've reached today's job-matching limit. Try again tomorrow.",
+        )
+
+    # The quota is charged for every job actually sent to the LLM - cached
+    # scores cost nothing, and charging only the returned top_n (the old
+    # behaviour) let top_n=1 buy a full 25-job scoring call for 1 unit.
+    # Scoring is capped to what's left of the quota so the day's last call
+    # can't overshoot.
+    to_score = uncached[:remaining]
+    fresh = score_jobs_for_resume(parsed_resume, to_score) if to_score else []
+    try:
+        # Failed scores (None) aren't cached - see save_scores.
+        save_scores(
+            current_user["id"],
+            digest,
+            {
+                job_key(job): {"match_percentage": job["match_percentage"], "match_reason": job["match_reason"]}
+                for job in fresh
+                if isinstance(job.get("match_percentage"), (int, float))
+            },
+        )
+    except Exception:
+        pass
+
+    scored = [{**job, **cached_scores[job_key(job)]} for job in pool if job_key(job) in cached_scores] + fresh
     scored.sort(
         key=lambda job: job["match_percentage"] if job["match_percentage"] is not None else -1,
         reverse=True,
     )
     top_results = scored[:capped_top_n]
 
-    increment_usage(current_user["id"], len(scored))
+    if to_score:
+        increment_usage(current_user["id"], len(to_score))
 
     return JobMatchesResponse(
         results=top_results,
-        quota_remaining_today=max(remaining - len(scored), 0),
+        quota_remaining_today=max(remaining - len(to_score), 0),
     )

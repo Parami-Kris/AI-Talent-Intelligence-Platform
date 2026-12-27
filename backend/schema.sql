@@ -117,6 +117,32 @@ CREATE TABLE IF NOT EXISTS query_expansions (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Search results cached per (term, location, country, page size, source) -
+-- cache_key is a sha256 of those. TTL is enforced at read time
+-- (JOB_SEARCH_CACHE_TTL_HOURS); expired rows are swept occasionally on write.
+-- job_cache_repository.py also creates this table on first use, so it needs
+-- no manual migration on prod.
+CREATE TABLE IF NOT EXISTS job_search_cache (
+    cache_key CHAR(64) PRIMARY KEY,
+    results JSON NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_job_search_cache_created (created_at)
+);
+
+-- LLM match scores per user/job, keyed on a hash of the resume so editing
+-- the resume re-scores automatically. Same create-on-first-use as above.
+CREATE TABLE IF NOT EXISTS job_match_scores (
+    user_id BIGINT NOT NULL,
+    job_key VARCHAR(255) NOT NULL,
+    resume_hash CHAR(64) NOT NULL,
+    match_percentage INT NOT NULL,
+    match_reason TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, resume_hash, job_key),
+    INDEX idx_job_match_scores_created (created_at),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
 -- owner_id is threaded through so the durable /pipeline/resume fallback path
 -- (reads this row directly when the in-memory LangGraph checkpoint is gone)
 -- still knows which recruiter to attribute the persisted screening_runs row
