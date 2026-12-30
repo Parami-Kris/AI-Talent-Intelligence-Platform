@@ -9,7 +9,7 @@ from backend.app.utils.llm_json import parse_llm_json
 
 load_dotenv()
 
-MODEL_ID = os.getenv("GENAI_MODEL", "gemini-2.5-flash")
+MODEL_ID = os.getenv("GENAI_MODEL", "gemini-3.1-flash-lite")
 client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
 
 with open("parsed_jd.json", "r") as f:

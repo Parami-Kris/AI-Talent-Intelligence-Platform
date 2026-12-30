@@ -10,7 +10,7 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 logging.basicConfig(level=getattr(logging, LOG_LEVEL), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
 
-MODEL_ID = os.getenv("GENAI_MODEL", "gemini-2.5-flash")
+MODEL_ID = os.getenv("GENAI_MODEL", "gemini-3.1-flash-lite")
 client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
 
 def extract_structured_resume(text):

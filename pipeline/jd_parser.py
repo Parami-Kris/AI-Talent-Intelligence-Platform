@@ -12,7 +12,7 @@ logging.basicConfig(level=getattr(logging, LOG_LEVEL), format="%(asctime)s %(lev
 
 logger = logging.getLogger(__name__)
 
-MODEL_ID = os.getenv("GENAI_MODEL", "gemini-2.5-flash")
+MODEL_ID = os.getenv("GENAI_MODEL", "gemini-3.1-flash-lite")
 client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY")) 
 
 def extract_structured_jd(text):
