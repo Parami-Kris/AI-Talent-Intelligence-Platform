@@ -380,3 +380,75 @@ def test_search_jobs_history_lookup_failure_does_not_crash_search(monkeypatch):
     with pytest.raises(ValueError):
         # DB failure degrades to "no history" rather than a 500.
         job_search_service.search_jobs("", candidate_id="cand-1")
+
+
+@pytest.mark.parametrize(
+    ("text", "level"),
+    [
+        ("graduate software engineer", "entry"),
+        ("Software Engineering Intern 2027", "entry"),
+        ("DevOps Engineer (Early Careers)", "entry"),
+        ("Senior Software Engineer", "senior"),
+        ("Principal Software Engineer", "senior"),
+        ("Software Engineer", None),
+        ("Senior Graduate Recruiter", None),  # both - don't guess
+        ("Leading Edge Developer", None),  # "lead" only as a whole word
+    ],
+)
+def test_seniority(text, level):
+    assert job_search_service._seniority(text) == level
+
+
+def test_with_query_seniority_prefixes_only_titles_without_their_own():
+    query = "graduate software engineer"
+    assert job_search_service._with_query_seniority("Software Developer", query) == "Graduate Software Developer"
+    assert job_search_service._with_query_seniority("Junior Software Engineer", query) == "Junior Software Engineer"
+    assert job_search_service._with_query_seniority("Software Developer", "software engineer") == "Software Developer"
+
+
+def test_search_jobs_keeps_seniority_in_related_titles_and_drops_conflicting_jobs(monkeypatch):
+    searched = []
+
+    def fake_search_one_term(term, location, country, results_per_page, primary_source="serpapi"):
+        searched.append(term)
+        co = "".join(ch for ch in term if ch.isalnum())  # distinct company per term, so no dedupe
+        return [
+            {"source": "s", "id": f"{term}-1", "title": "Graduate Software Engineer", "company": f"{co}A"},
+            {"source": "s", "id": f"{term}-2", "title": "Senior Software Engineer", "company": f"{co}B"},
+            {"source": "s", "id": f"{term}-3", "title": "Software Engineer", "company": f"{co}C"},
+        ]
+
+    monkeypatch.setattr(job_search_service, "expand_query", lambda q: ["Software Developer"])
+    monkeypatch.setattr(job_search_service, "_search_one_term", fake_search_one_term)
+
+    result = job_search_service.search_jobs("graduate software engineer")
+
+    assert sorted(searched) == ["Graduate Software Developer", "graduate software engineer"]
+    assert result["expanded_titles"] == ["Graduate Software Developer"]
+    titles = [job["title"] for job in result["results"]]
+    assert "Senior Software Engineer" not in titles
+    assert titles.count("Graduate Software Engineer") == 2 and titles.count("Software Engineer") == 2
+
+
+def test_search_jobs_senior_query_drops_graduate_roles(monkeypatch):
+    _stub_search_pipeline(monkeypatch, jobs_by_term={"senior backend engineer": [
+        {"source": "s", "id": "1", "title": "Backend Engineer Intern", "company": "A"},
+        {"source": "s", "id": "2", "title": "Senior Backend Engineer", "company": "B"},
+    ]})
+
+    result = job_search_service.search_jobs("senior backend engineer")
+
+    assert [job["id"] for job in result["results"]] == ["2"]
+
+
+def test_search_jobs_dedupes_same_listing_from_different_boards(monkeypatch):
+    _stub_search_pipeline(monkeypatch, jobs_by_term={"swe": [
+        {"source": "serpapi", "id": "1", "title": "Software Engineer Graduate 2026/2027", "company": "Arista Networks Limited"},
+        {"source": "serpapi", "id": "2", "title": "Software Engineer Graduate 2026/2027 at Arista Networks", "company": "Arista Networks, Inc."},
+        {"source": "serpapi", "id": "3", "title": "Software Engineer Graduate", "company": "Arista"},
+        {"source": "serpapi", "id": "4", "title": "Software Engineer Graduate", "company": "Pinterest"},
+    ]})
+
+    result = job_search_service.search_jobs("swe")
+
+    assert [job["id"] for job in result["results"]] == ["1", "4"]

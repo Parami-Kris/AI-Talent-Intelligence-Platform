@@ -510,6 +510,54 @@ def log_searched_event_safely(candidate_id: str, query_text: str) -> None:
         pass  # history logging must never block or fail a real search
 
 
+# Seniority words. Related-title expansion tends to drop them ("graduate
+# software engineer" -> "Software Developer"), which pulled Senior/Principal
+# roles into a graduate search (8 of 40 on a live Dublin search).
+_ENTRY_LEVEL = re.compile(
+    r"\b(graduate|grad|new grad|intern|internship|junior|jr|entry[- ]level|early careers?|trainee"
+    r"|apprentice|apprenticeship|placement)\b",
+    re.IGNORECASE,
+)
+_SENIOR_LEVEL = re.compile(
+    r"\b(senior|sr|lead|principal|staff|head of|manager|director|architect|vp|vice president)\b",
+    re.IGNORECASE,
+)
+
+
+def _seniority(text: str | None) -> str | None:
+    """"entry", "senior", or None when the text says neither (or both)."""
+    entry = bool(_ENTRY_LEVEL.search(text or ""))
+    senior = bool(_SENIOR_LEVEL.search(text or ""))
+    if entry == senior:
+        return None
+    return "entry" if entry else "senior"
+
+
+def _with_query_seniority(title: str, query: str) -> str:
+    """Prefix a related title with the query's seniority word if it has none of its own."""
+    if _seniority(title) or not _seniority(query):
+        return title
+    match = (_ENTRY_LEVEL if _seniority(query) == "entry" else _SENIOR_LEVEL).search(query)
+    return f"{match.group(0).title()} {title}"
+
+
+def _conflicts_with_seniority(job: dict, wanted: str | None) -> bool:
+    job_level = _seniority(job.get("title"))
+    return wanted is not None and job_level is not None and job_level != wanted
+
+
+def _dedupe_key(job: dict) -> tuple[str, str]:
+    """Same job listed via different boards often differs only in company
+    spelling ("Arista Networks Limited" / "Arista Networks, Inc." / "Arista")
+    or a trailing "at <company>" / year in the title."""
+    title = (job.get("title") or "").lower()
+    title = re.split(r"\s+at\s+", title)[0]
+    title = re.sub(r"\b20\d\d\b", " ", title)
+    title = " ".join(re.sub(r"[^a-z0-9+#]+", " ", title).split())
+    company_words = [w for w in re.sub(r"[^a-z0-9]+", " ", (job.get("company") or "").lower()).split() if w != "the"]
+    return title, company_words[0] if company_words else ""
+
+
 def search_jobs(
     query: str,
     location: str | None = None,
@@ -536,6 +584,7 @@ def search_jobs(
 
     query = used_query
     related_titles = expand_query(query)
+    related_titles = [_with_query_seniority(title, query) for title in related_titles]
     all_queries = [query] + [title for title in related_titles if title.strip().lower() != query.strip().lower()]
 
     # Cached per term, not per whole query: related titles overlap heavily
@@ -575,14 +624,20 @@ def search_jobs(
         except Exception:
             pass
 
+    wanted_level = _seniority(query)
     seen: set[tuple[str, str]] = set()
+    seen_listings: set[tuple[str, str]] = set()
     results: list[dict] = []
     for term in all_queries:  # original order, so the user's own query's results lead
         for job in batches_by_term.get(term) or []:
             key = (job["source"], job["id"])
-            if key in seen:
+            listing = _dedupe_key(job)
+            if key in seen or (listing[0] and listing in seen_listings):
+                continue
+            if _conflicts_with_seniority(job, wanted_level):
                 continue
             seen.add(key)
+            seen_listings.add(listing)
             results.append(job)
 
     return {

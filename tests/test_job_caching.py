@@ -10,8 +10,10 @@ from backend.app.auth.security import create_access_token
 from backend.app.services import job_search_service
 
 
-def _job(source, job_id, title="Job"):
-    return {"source": source, "id": job_id, "title": title}
+def _job(source, job_id, title=None):
+    # Distinct title per id by default - search_jobs also dedupes the same
+    # listing seen via different boards by title + company.
+    return {"source": source, "id": job_id, "title": title or f"Job {job_id}"}
 
 
 class _FakeSearchCache:
