@@ -204,6 +204,8 @@ export interface JobSearchResult {
   location: string | null
   description: string | null
   url: string | null
+  // Site the url applies through (e.g. "Careers At Mastercard", "LinkedIn"); Google Jobs results only
+  apply_via?: string | null
   posted_at: string | null
 }
 

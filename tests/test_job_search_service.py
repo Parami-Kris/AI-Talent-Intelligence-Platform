@@ -107,11 +107,11 @@ def test_search_one_term_routes_unsupported_country_to_local_board_scraper(monke
     monkeypatch.setattr(job_search_service, "_search_bright_data", lambda *a: calls.append("brightdata") or [{"id": "2"}])
     monkeypatch.setitem(
         job_search_service.COUNTRY_JOB_BOARD_SCRAPERS,
-        "ie",
+        "pl",
         lambda *a: calls.append("local_board") or [{"id": "3"}],
     )
 
-    result = job_search_service._search_one_term("Backend Engineer", None, "ie", 10)
+    result = job_search_service._search_one_term("Backend Engineer", None, "pl", 10)
 
     assert calls == ["local_board"]
     assert result == [{"id": "3"}]
@@ -124,9 +124,9 @@ def test_search_one_term_local_board_routing_overrides_brightdata_primary(monkey
     calls = []
     monkeypatch.setattr(job_search_service, "_search_serpapi", lambda *a: calls.append("serpapi") or [])
     monkeypatch.setattr(job_search_service, "_search_bright_data", lambda *a: calls.append("brightdata") or [])
-    monkeypatch.setitem(job_search_service.COUNTRY_JOB_BOARD_SCRAPERS, "ie", lambda *a: calls.append("local_board") or [])
+    monkeypatch.setitem(job_search_service.COUNTRY_JOB_BOARD_SCRAPERS, "pl", lambda *a: calls.append("local_board") or [])
 
-    job_search_service._search_one_term("Backend Engineer", None, "ie", 10, primary_source="brightdata")
+    job_search_service._search_one_term("Backend Engineer", None, "pl", 10, primary_source="brightdata")
 
     assert calls == ["local_board"]
 
@@ -146,7 +146,7 @@ def test_extract_balanced_json_returns_none_when_marker_missing():
 _INDEED_LIST_HTML = """
 <html><script>
 window.mosaic.providerData["mosaic-provider-jobcards"]={"metaData": {"mosaicProviderJobCardsModel": {"results": [
-  {"jobkey": "abc123", "title": "Backend Engineer", "company": "Acme", "formattedLocation": "Dublin", "snippet": "short preview"}
+  {"jobkey": "abc123", "title": "Backend Engineer", "company": "Acme", "formattedLocation": "Sydney", "snippet": "short preview"}
 ]}}};
 </script></html>
 """
@@ -165,7 +165,7 @@ def test_search_indeed_parses_list_and_fetches_full_description(monkeypatch):
 
     monkeypatch.setattr(job_search_service, "_fetch_via_bright_data", fake_fetch)
 
-    results = job_search_service._search_indeed("Backend Engineer", "Dublin", "ie", 10)
+    results = job_search_service._search_indeed("Backend Engineer", "Sydney", "au", 10)
 
     assert len(results) == 1
     job = results[0]
@@ -173,11 +173,11 @@ def test_search_indeed_parses_list_and_fetches_full_description(monkeypatch):
     assert job["id"] == "abc123"
     assert job["title"] == "Backend Engineer"
     assert job["company"] == "Acme"
-    assert job["location"] == "Dublin"
+    assert job["location"] == "Sydney"
     assert "Long real description text." in job["description"]
-    assert job["url"] == "https://ie.indeed.com/viewjob?jk=abc123"
-    assert any("ie.indeed.com/jobs?q=" in url for url in fetched_urls)
-    assert any("ie.indeed.com/viewjob?jk=abc123" in url for url in fetched_urls)
+    assert job["url"] == "https://au.indeed.com/viewjob?jk=abc123"
+    assert any("au.indeed.com/jobs?q=" in url for url in fetched_urls)
+    assert any("au.indeed.com/viewjob?jk=abc123" in url for url in fetched_urls)
 
 
 def test_search_indeed_falls_back_to_snippet_when_detail_fetch_fails(monkeypatch):
@@ -186,7 +186,7 @@ def test_search_indeed_falls_back_to_snippet_when_detail_fetch_fails(monkeypatch
 
     monkeypatch.setattr(job_search_service, "_fetch_via_bright_data", fake_fetch)
 
-    results = job_search_service._search_indeed("Backend Engineer", None, "ie", 10)
+    results = job_search_service._search_indeed("Backend Engineer", None, "au", 10)
 
     assert results[0]["description"] == "short preview"
 
@@ -194,12 +194,112 @@ def test_search_indeed_falls_back_to_snippet_when_detail_fetch_fails(monkeypatch
 def test_search_indeed_returns_empty_when_list_fetch_fails(monkeypatch):
     monkeypatch.setattr(job_search_service, "_fetch_via_bright_data", lambda url: None)
 
-    assert job_search_service._search_indeed("Backend Engineer", None, "ie", 10) == []
+    assert job_search_service._search_indeed("Backend Engineer", None, "au", 10) == []
 
 
-@pytest.mark.parametrize("country", ["ie", "au", "nz"])
+@pytest.mark.parametrize("country", ["au", "nz"])
 def test_country_job_board_scrapers_indeed_countries_route_to_search_indeed(country):
     assert job_search_service.COUNTRY_JOB_BOARD_SCRAPERS[country] is job_search_service._search_indeed
+
+
+def test_ireland_uses_serpapi_by_location_not_an_indeed_scrape():
+    # Indeed's terms forbid scraping; Google Jobs (via SerpApi) serves Ireland by location.
+    assert "ie" not in job_search_service.COUNTRY_JOB_BOARD_SCRAPERS
+    assert job_search_service.SERPAPI_LOCATION_ONLY_COUNTRIES["ie"] == "Ireland"
+
+
+@pytest.mark.parametrize("primary_source", ["serpapi", "brightdata"])
+def test_search_one_term_location_only_country_goes_to_serpapi_first(monkeypatch, primary_source):
+    calls = []
+    monkeypatch.setattr(job_search_service, "_search_serpapi", lambda *a: calls.append("serpapi") or [{"id": "1"}])
+    monkeypatch.setattr(job_search_service, "_search_bright_data", lambda *a: calls.append("brightdata") or [])
+
+    result = job_search_service._search_one_term("Backend Engineer", "Dublin", "ie", 10, primary_source=primary_source)
+
+    assert calls == ["serpapi"]
+    assert result == [{"id": "1"}]
+
+
+class _FakeSerpResponse:
+    def __init__(self, data):
+        self.data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.data
+
+
+def _capture_serpapi(monkeypatch, jobs):
+    captured = {}
+
+    def fake_get(url, params, timeout):
+        captured.update(params)
+        return _FakeSerpResponse({"jobs_results": jobs})
+
+    monkeypatch.setenv("SERP_API_KEY", "k")
+    monkeypatch.setattr(job_search_service.httpx, "get", fake_get)
+    return captured
+
+
+def test_serpapi_location_only_country_uses_location_not_gl(monkeypatch):
+    params = _capture_serpapi(monkeypatch, [])
+
+    job_search_service._search_serpapi("Software Engineer", "Cork", "ie", 10)
+
+    assert "gl" not in params
+    assert params["location"] == "Ireland"
+    assert params["q"] == "Software Engineer Cork"
+
+
+def test_serpapi_supported_country_still_uses_gl(monkeypatch):
+    params = _capture_serpapi(monkeypatch, [])
+
+    job_search_service._search_serpapi("Software Engineer", "London", "gb", 10)
+
+    assert params["gl"] == "gb"
+    assert params["location"] == "London"
+    assert params["q"] == "Software Engineer"
+
+
+def test_serpapi_result_links_to_employer_over_aggregators(monkeypatch):
+    _capture_serpapi(monkeypatch, [{
+        "job_id": "j1", "title": "SWE", "company_name": "Mastercard",
+        "apply_options": [
+            {"title": "LinkedIn", "link": "https://linkedin.example/1"},
+            {"title": "Indeed", "link": "https://indeed.example/1"},
+            {"title": "Careers At Mastercard", "link": "https://careers.mastercard.example/1"},
+        ],
+    }])
+
+    job = job_search_service._search_serpapi("SWE", None, "ie", 10)[0]
+
+    assert job["url"] == "https://careers.mastercard.example/1"
+    assert job["apply_via"] == "Careers At Mastercard"
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ([{"title": "Jooble", "link": "j"}, {"title": "LinkedIn", "link": "l"}], ("l", "LinkedIn")),
+        ([{"title": "Jooble", "link": "j"}, {"title": "Glassdoor", "link": "g"}], ("j", "Jooble")),
+        ([{"title": "Workday", "link": "w"}, {"title": "LinkedIn", "link": "l"}], ("w", "Workday")),
+        ([{"title": "No link"}], (None, None)),
+        ([], (None, None)),
+    ],
+)
+def test_best_apply_option_preference(options, expected):
+    assert job_search_service._best_apply_option(options) == expected
+
+
+def test_serpapi_result_without_apply_options_falls_back_to_share_link(monkeypatch):
+    _capture_serpapi(monkeypatch, [{"job_id": "j1", "title": "SWE", "share_link": "https://share.example"}])
+
+    job = job_search_service._search_serpapi("SWE", None, "us", 10)[0]
+
+    assert job["url"] == "https://share.example"
+    assert job["apply_via"] is None
 
 
 def test_country_job_board_scrapers_pl_routes_to_search_pracuj():

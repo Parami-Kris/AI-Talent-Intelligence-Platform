@@ -11,6 +11,7 @@ class JobMatchResult(BaseModel):
     location: str | None = None
     description: str | None = None
     url: str | None = None
+    apply_via: str | None = None
     posted_at: str | None = None
     match_percentage: int | None = None
     match_reason: str | None = None

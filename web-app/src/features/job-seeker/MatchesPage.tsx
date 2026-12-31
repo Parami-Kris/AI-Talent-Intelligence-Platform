@@ -211,7 +211,7 @@ export function MatchesPage() {
                       rel="noopener noreferrer"
                       className="mt-2 inline-block text-sm text-indigo-600 hover:underline dark:text-indigo-400"
                     >
-                      View original posting ↗
+                      {selected.apply_via ? `Apply via ${selected.apply_via} ↗` : 'View original posting ↗'}
                     </a>
                   )}
                 </div>

@@ -31,15 +31,71 @@ def _strip_tag_html(raw_tag_str: str) -> str:
     return html_module.unescape(inner).strip()
 
 
+# Countries SerpApi's google_jobs engine rejects as `gl` ("Unsupported `ie`
+# country") but serves by `location` instead - confirmed live for Ireland, with
+# listings sourced from LinkedIn, Indeed, Workday, Built In Dublin, Jooble,
+# Glassdoor, Cpl, Tech Jobs In Ireland and employers' own career pages. This
+# replaced scraping Indeed directly for Ireland: Indeed's terms forbid
+# scrapers/bots, while SerpApi is a licensed API. (Not au/nz: Google Jobs
+# returns nothing for them either way - see COUNTRY_JOB_BOARD_SCRAPERS.)
+SERPAPI_LOCATION_ONLY_COUNTRIES = {"ie": "Ireland"}
+
+# Job boards/aggregators that re-list other companies' postings. Google Jobs
+# often offers several apply links for one job; the employer's own careers
+# page / ATS (Workday, Greenhouse, "Careers At X"...) is preferred over these,
+# then LinkedIn, then whatever came first.
+_AGGREGATOR_APPLY_SITES = (
+    "linkedin", "indeed", "jooble", "glassdoor", "talent.com", "bebee", "ziprecruiter",
+    "jobrapido", "experteer", "simplify", "echojobs", "levels.fyi", "built in", "4dayweek",
+    "fairygodboss", "hackajob", "saas jobs", "tech jobs in", "irishjobs", "jobs.ie",
+    "gradireland", "monster", "totaljobs", "reed.co", "adzuna", "careerjet", "whatjobs",
+    "jobleads", "lensa", "dice", "wellfound", "jobgether", "learn4good", "recruit.net",
+    "trabajo", "jobsora", "jora", "seek", "naukri", "foundit", "shine", "upwork",
+    "jobmesh", "jobijoba", "fyntraq", "hiring cafe", "startup jobs", "jobtome", "jobvite.com/jobs",
+    "jobs.ac", "efinancialcareers", "cv-library", "jobsireland", "publicjobs", "jobfinder",
+)
+
+
+def _best_apply_option(apply_options: list[dict]) -> tuple[str | None, str | None]:
+    """(link, site name) of the best apply link for one Google Jobs result."""
+    options = [o for o in apply_options if isinstance(o, dict) and o.get("link")]
+    if not options:
+        return None, None
+
+    def is_aggregator(option: dict) -> bool:
+        title = (option.get("title") or "").lower()
+        return any(site in title for site in _AGGREGATOR_APPLY_SITES)
+
+    best = (
+        next((o for o in options if not is_aggregator(o)), None)
+        or next((o for o in options if "linkedin" in (o.get("title") or "").lower()), None)
+        or options[0]
+    )
+    return best["link"], best.get("title")
+
+
 def _search_serpapi(query: str, location: str | None, country: str, results_per_page: int) -> list[dict] | None:
     """Returns None (not []) on failure/quota-exhaustion so the caller can fall back to Bright Data."""
     api_key = os.environ.get("SERP_API_KEY")
     if not api_key:
         return None
 
-    params = {"engine": "google_jobs", "q": query, "gl": country, "hl": "en", "api_key": api_key}
-    if location:
-        params["location"] = location
+    location_only_country = SERPAPI_LOCATION_ONLY_COUNTRIES.get(country)
+    if location_only_country:
+        # google_jobs rejects these as `gl` but serves them fine by location;
+        # SerpApi's `location` needs its canonical names, so a free-text city
+        # goes into the query instead ("software engineer Cork").
+        params = {
+            "engine": "google_jobs",
+            "q": f"{query} {location}" if location else query,
+            "location": location_only_country,
+            "hl": "en",
+            "api_key": api_key,
+        }
+    else:
+        params = {"engine": "google_jobs", "q": query, "gl": country, "hl": "en", "api_key": api_key}
+        if location:
+            params["location"] = location
 
     try:
         response = httpx.get(SERPAPI_BASE_URL, params=params, timeout=30)
@@ -53,8 +109,7 @@ def _search_serpapi(query: str, location: str | None, country: str, results_per_
 
     results = []
     for job in data.get("jobs_results", [])[:results_per_page]:
-        apply_options = job.get("apply_options") or []
-        url = apply_options[0]["link"] if apply_options else job.get("share_link")
+        url, apply_via = _best_apply_option(job.get("apply_options") or [])
         results.append(
             {
                 "source": "serpapi",
@@ -63,7 +118,8 @@ def _search_serpapi(query: str, location: str | None, country: str, results_per_
                 "company": job.get("company_name"),
                 "location": job.get("location"),
                 "description": job.get("description"),
-                "url": url,
+                "url": url or job.get("share_link"),
+                "apply_via": apply_via,
                 "posted_at": (job.get("detected_extensions") or {}).get("posted_at"),
             }
         )
@@ -147,6 +203,8 @@ COUNTRY_JOB_BOARD_SCRAPERS = {}
 LOCAL_BOARD_DETAIL_FETCH_CAP = 15
 
 
+
+
 def _search_indeed(query: str, location: str | None, country: str, results_per_page: int) -> list[dict]:
     """Local job board scrape for SerpApi-unsupported countries where Indeed has
     a country-specific site (confirmed live for `ie`). Two-stage: the search
@@ -201,13 +259,13 @@ def _search_indeed(query: str, location: str | None, country: str, results_per_p
         return list(executor.map(fetch_one, cards))
 
 
-COUNTRY_JOB_BOARD_SCRAPERS["ie"] = _search_indeed
-# Indeed also runs country-specific sites for au/nz (confirmed live, same
-# mosaic-provider-jobcards + jobDescriptionText structure as `ie`) - reuses
-# _search_indeed as-is rather than a SEEK-specific scraper, since SEEK's own
-# robots.txt disallows `*/job/*` (its individual job pages), which Bright
-# Data's standard access tier respects and blocks - confirmed live, "Request
-# Failed (bad_endpoint): ... not available for immediate access mode".
+# Indeed's country sites for au/nz (same mosaic-provider-jobcards +
+# jobDescriptionText structure). Kept because Google Jobs doesn't serve these
+# countries at all (SerpApi: "Google hasn't returned any results", by gl or by
+# location - checked live), unlike Ireland, which moved to SerpApi by location.
+# Note: Indeed's terms forbid scrapers, so this path is a known terms risk.
+# SEEK isn't an alternative: its robots.txt disallows `*/job/*`, which Bright
+# Data's standard tier respects ("Request Failed (bad_endpoint)").
 COUNTRY_JOB_BOARD_SCRAPERS["au"] = _search_indeed
 COUNTRY_JOB_BOARD_SCRAPERS["nz"] = _search_indeed
 
@@ -422,11 +480,13 @@ def _search_one_term(
         # spending two calls we already know will fail.
         return local_board_scraper(search_term, location, country, results_per_page)
 
-    if primary_source == "brightdata":
+    if primary_source == "brightdata" and country not in SERPAPI_LOCATION_ONLY_COUNTRIES:
         # Personalized matching (job_matching_service.py) needs a bigger pool per
         # request than a one-off manual search, and Bright Data's free tier
         # (5,000/mo) has far more headroom than SerpApi's (250/mo) - primary/
         # fallback flipped for that caller only, everything else below unchanged.
+        # Not for SERPAPI_LOCATION_ONLY_COUNTRIES: Bright Data's Google Jobs
+        # scrape is confirmed empty there, so it would be a wasted request.
         batch = _search_bright_data(search_term, location, country, results_per_page)
         return batch if batch else (_search_serpapi(search_term, location, country, results_per_page) or [])
 

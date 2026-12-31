@@ -11,6 +11,7 @@ class JobSearchResult(BaseModel):
     location: str | None
     description: str | None
     url: str | None
+    apply_via: str | None = None
     posted_at: str | None
 
 

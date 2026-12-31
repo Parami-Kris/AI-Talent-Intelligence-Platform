@@ -252,7 +252,7 @@ export function JobSearchResultsPage() {
                         onClick={() => handleViewPosting(selected)}
                         className="inline-block text-sm text-indigo-600 hover:underline dark:text-indigo-400"
                       >
-                        View original posting ↗
+                        {selected.apply_via ? `Apply via ${selected.apply_via} ↗` : 'View original posting ↗'}
                       </a>
                       {appliedKeys.has(jobKey(selected)) && (
                         <p className="mt-1 text-xs font-medium text-green-700 dark:text-green-400">✓ Applied</p>
