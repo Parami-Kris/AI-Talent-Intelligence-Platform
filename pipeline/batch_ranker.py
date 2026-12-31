@@ -10,6 +10,7 @@ from pipeline.matcher import (
     eligibility_match,
     has_real_requirement,
     jd_data,
+    on_percent_scale,
     overall_match,
     skill_match,
     summarize_education,
@@ -193,6 +194,8 @@ Job education requirement:
 Candidates:
 {json.dumps(education_payload, indent=2)}
 
+"score" is a whole number from 0 (requirement not met) to 100 (fully met).
+
 Return ONLY valid JSON as a list. Return one result per candidate, preserving candidate_index.
 
 [
@@ -223,7 +226,7 @@ Return ONLY valid JSON as a list. Return one result per candidate, preserving ca
     results = raw if isinstance(raw, list) else []
 
     by_index = {
-        item.get("candidate_index"): item
+        item.get("candidate_index"): on_percent_scale(item)
         for item in results
         if isinstance(item.get("candidate_index"), int)
     }

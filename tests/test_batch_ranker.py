@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from pipeline import batch_ranker
@@ -176,6 +178,28 @@ def test_batch_education_match_success_parses_response(monkeypatch):
 
     assert results[0]["score"] == 100
     assert results[0]["status"] == "matched"
+
+
+@pytest.mark.parametrize(
+    ("score", "status", "expected"),
+    [
+        (1, "matched", 100),
+        (0.5, "partially_matched", 50),
+        (0, "not_matched", 0),
+        (1, "not_matched", 1),
+        (80, "matched", 80),
+        (None, "not_specified", None),
+    ],
+)
+def test_batch_education_match_reads_scores_out_of_one_as_percent(monkeypatch, score, status, expected):
+    # Regression: Gemini answered 1 for a fully matching degree, which was read
+    # as 1/100 and took about 20 points off the candidate's overall score.
+    fake_text = json.dumps([{"candidate_index": 0, "score": score, "status": status}])
+    monkeypatch.setattr(batch_ranker, "client", FakeGenAIClient(response_text=fake_text))
+
+    results = batch_education_match([{"name": "Alice"}], {"education_required": "Bachelor's degree"})
+
+    assert results[0]["score"] == expected
 
 
 def test_batch_education_match_malformed_json_falls_back_to_default_for_all_candidates(monkeypatch):

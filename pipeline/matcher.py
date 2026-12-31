@@ -170,6 +170,17 @@ def skill_match(resume,jd):
         ]
     }
 
+def on_percent_scale(result):
+    """The LLM sometimes marks a degree out of 1 instead of 100. Read as 1/100, a
+    matching degree would cost a candidate about 20 points overall."""
+    if not isinstance(result, dict) or result.get("status") == "not_matched":
+        return result
+    score = result.get("score")
+    if isinstance(score, (int, float)) and 0 < score <= 1:
+        return {**result, "score": round(score * 100, 2)}
+    return result
+
+
 def education_match(resume,jd):
     jd_edu = (jd.get("education_required") or "").strip()
 
@@ -198,6 +209,8 @@ Consider:
 - Certifications explicitly accepted by the requirement
 - Do not assume unstated qualifications
 
+"score" is a whole number from 0 (requirement not met) to 100 (fully met).
+
 Return ONLY valid JSON:
 
 {{
@@ -211,7 +224,7 @@ Return ONLY valid JSON:
 """
 
     response = client.models.generate_content(model=MODEL_ID,contents=prompt)
-    return parse_llm_json(response.text)
+    return on_percent_scale(parse_llm_json(response.text))
 
 def experience_match(resume,jd):
     prompt = f"""
