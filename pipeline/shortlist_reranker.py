@@ -205,10 +205,20 @@ def merge_rerank_results(first_pass, rerank_results):
     return final_results
 
 
+def is_on_shortlist(item):
+    """merge_rerank_results carries *every* first-pass candidate forward; only
+    the ones the LLM reranked (experience_relevance set) or the recruiter added
+    by hand at review are the actual shortlist."""
+    return bool(item.get("experience_relevance")) or bool(item.get("manually_added"))
+
+
 def build_summary(final_results):
     return [
         {
             "final_rank": item["final_rank"],
+            "is_shortlisted": is_on_shortlist(item),
+            "manually_added": bool(item.get("manually_added")),
+            "override_reason": item.get("override_reason"),
             "candidate_name": item["candidate_name"],
             "is_eligible": item["is_eligible"],
             "final_score": item["final_score"],

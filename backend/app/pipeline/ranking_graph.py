@@ -149,7 +149,47 @@ def apply_review_decision(reranked: dict, batch_ranking: dict, decision: dict) -
             results.append(new_entry)
             results_by_name[name] = new_entry
 
-    return {**reranked, "results": results}
+    return {**reranked, "results": results, "summary": _refresh_summary(reranked.get("summary") or [], results)}
+
+
+def _refresh_summary(summary: list[dict], results: list[dict]) -> list[dict]:
+    """Brings the summary rows in line with the reviewed results - shortlist
+    membership and manual-add flags, plus a row for any candidate added at
+    review that had none - so the final screen and "Manual add" column show
+    the recruiter's decision, not the pre-review state. Updates rows rather
+    than rebuilding them: edited_results may be partial."""
+    from pipeline.shortlist_reranker import is_on_shortlist
+
+    results_by_name = {result.get("candidate_name"): result for result in results}
+    refreshed = []
+    for row in summary:
+        result = results_by_name.get(row.get("candidate_name"))
+        if result is None:
+            continue  # dropped by edited_results
+        refreshed.append(_with_review_flags(row, result, is_on_shortlist))
+
+    summarized = {row.get("candidate_name") for row in refreshed}
+    for result in results:
+        if result.get("candidate_name") not in summarized:
+            row = {
+                "final_rank": result.get("final_rank"),
+                "candidate_name": result.get("candidate_name"),
+                "is_eligible": result.get("is_eligible", False),
+                "final_score": result.get("final_score"),
+                "first_pass_rank": result.get("rank"),
+                "first_pass_overall_score": result.get("overall_score"),
+            }
+            refreshed.append(_with_review_flags(row, result, is_on_shortlist))
+    return refreshed
+
+
+def _with_review_flags(row: dict, result: dict, is_on_shortlist) -> dict:
+    return {
+        **row,
+        "is_shortlisted": is_on_shortlist(result),
+        "manually_added": bool(result.get("manually_added")),
+        "override_reason": result.get("override_reason"),
+    }
 
 
 def human_review_node(state: PipelineState) -> dict:

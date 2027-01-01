@@ -36,7 +36,7 @@ def upsert_candidate(name, email, phone=None):
         return cursor.lastrowid
 
 
-def insert_candidate_ranking(run_id, candidate_id, ranking):
+def insert_candidate_ranking(run_id, candidate_id, ranking, is_shortlisted=True):
     skills = ranking.get("match_scores", {}).get("skills", {})
     experience = ranking.get("match_scores", {}).get("experience", {})
     eligibility = ranking.get("eligibility", {})
@@ -57,9 +57,10 @@ def insert_candidate_ranking(run_id, candidate_id, ranking):
             seniority_fit,
             domain_fit,
             missing_must_haves_count,
+            is_shortlisted,
             ranking_json
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """
     values = (
         run_id,
@@ -75,6 +76,7 @@ def insert_candidate_ranking(run_id, candidate_id, ranking):
         relevance.get("seniority_fit"),
         relevance.get("domain_fit"),
         len(eligibility.get("missing_must_haves", [])),
+        is_shortlisted,
         json.dumps(ranking),
     )
 

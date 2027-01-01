@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import type { BatchRankingResult, PersistenceResult, RerankedResult } from '../../api/types'
+import type { BatchRankingResult, CandidateSummary, PersistenceResult, RerankedResult } from '../../api/types'
 import { CandidateSplitView } from './components/CandidateSplitView'
 
 interface ResultStepProps {
@@ -12,6 +12,12 @@ interface ResultStepProps {
 interface NoEligibleStepProps {
   batchRanking: BatchRankingResult
   onStartNew: () => void
+}
+
+// Older saved payloads have no is_shortlisted flag - fall back to the same rule
+// the backend uses (reranked by the LLM, or added by hand at review).
+function isShortlisted(row: CandidateSummary): boolean {
+  return row.is_shortlisted ?? (row.experience_relevance_score != null || Boolean(row.manually_added))
 }
 
 export function ResultStep({ status, reranked, persistenceResult, onStartNew }: ResultStepProps) {
@@ -38,8 +44,8 @@ export function ResultStep({ status, reranked, persistenceResult, onStartNew }: 
           fullResults={reranked.results}
           groups={[
             {
-              title: 'Final results',
-              rows: reranked.summary,
+              title: 'Final shortlist',
+              rows: reranked.summary.filter(isShortlisted),
               extraColumns: [
                 {
                   header: 'Manual add',
@@ -47,6 +53,11 @@ export function ResultStep({ status, reranked, persistenceResult, onStartNew }: 
                     row.manually_added ? <span title={row.override_reason as string}>Yes</span> : '—',
                 },
               ],
+            },
+            {
+              title: 'Not shortlisted',
+              rows: reranked.summary.filter((row) => !isShortlisted(row)),
+              emptyMessage: 'Every candidate made the shortlist.',
             },
           ]}
         />

@@ -118,6 +118,10 @@ export interface CandidateSummary {
   short_stints_count?: number
   recruiter_caution?: boolean
   caution_reason?: string | null
+  // Final reranked summaries only: on the LLM shortlist or manually added at review
+  is_shortlisted?: boolean
+  manually_added?: boolean
+  override_reason?: string | null
   [key: string]: unknown
 }
 
