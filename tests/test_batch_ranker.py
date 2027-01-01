@@ -327,3 +327,12 @@ def test_experience_relevance_uses_the_roles_skills_used_list():
             "skills_used": ["OpenCV", "PyTorch", "Jupyter Notebook"]}
 
     assert role_relevance(item, ["OpenCV", "PyTorch", "Jupyter", "Kubernetes", "Go"]) == (True, 3, 5)
+
+
+def test_relevance_bar_is_capped_for_long_job_descriptions():
+    from pipeline.batch_ranker import role_relevance
+
+    required = ["OpenCV", "TensorFlow", "Image Processing", "Object Detection", "Computer Vision"] + [f"Skill{i}" for i in range(28)]
+    item = {"job_title": "Junior CV Developer", "description": "OpenCV image processing, TensorFlow object detection for computer vision QA."}
+
+    assert role_relevance(item, required) == (True, 5, 33)  # 20% of 33 would need 7

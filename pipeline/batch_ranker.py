@@ -137,6 +137,7 @@ def minimum_required_years(experience_required):
 # computer-vision role and handed a poor fit ~38 free points of overall score.
 # Share of the JD's required skills the role's title/description must mention:
 RELEVANT_ROLE_SKILL_SHARE = 0.2
+RELEVANT_ROLE_MAX_SKILLS_NEEDED = 5
 
 
 def role_relevance(item, required_skills):
@@ -155,7 +156,9 @@ def role_relevance(item, required_skills):
         for skill in required_skills
         if contains_skill_text(text, skill) or resume_has_skill(skill, skills_used)
     )
-    needed = max(1, math.ceil(RELEVANT_ROLE_SKILL_SHARE * len(required_skills)))
+    # Capped: a long JD (30+ must-haves) shouldn't demand 7+ mentions from a
+    # short role description.
+    needed = max(1, min(RELEVANT_ROLE_MAX_SKILLS_NEEDED, math.ceil(RELEVANT_ROLE_SKILL_SHARE * len(required_skills))))
     return mentioned >= needed, mentioned, len(required_skills)
 
 
