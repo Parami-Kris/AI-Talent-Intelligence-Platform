@@ -130,21 +130,38 @@ def skill_evidence(resume, skill):
     return evidence or [f"{skill} matched from resume skills"]
 
 
+def resume_has_skill(skill, resume_skill_names):
+    """True if the resume lists `skill` - exactly (after normalize_skill), or
+    as a more specific skill that starts with it as a whole word: JD "Jupyter"
+    matches resume "Jupyter Notebook", "Software Engineering" matches "Software
+    Engineering Best Practices". The JD and resumes are normalized by separate
+    LLM calls, so this wording drift is common (it made a candidate holding
+    every must-have "Not eligible"). Deliberately prefix-and-whole-word only,
+    so look-alikes still don't match: "Java" vs "JavaScript", "C" vs
+    "Objective-C", "SQL" vs "NoSQL".
+    """
+    target = normalize_skill(skill)
+    if not target:
+        return False
+    prefix = re.compile(rf"^{re.escape(skill.strip())}(?![A-Za-z0-9])", re.IGNORECASE)
+    return any(
+        normalize_skill(name) == target or prefix.search(name.strip())
+        for name in resume_skill_names
+    )
+
+
 def skill_match(resume,jd):
-    resume_skills = {
-        normalize_skill(skill): skill
-        for skill in (resume.get("normalized_skills") or [])
-    }
+    resume_skill_names = [skill for skill in (resume.get("normalized_skills") or []) if skill]
     jd_required = set(jd.get("required_skills") or [])
     jd_preferred = set(jd.get("preferred_skills") or [])
 
     common_skills = {
         skill for skill in jd_required
-        if normalize_skill(skill) in resume_skills
+        if resume_has_skill(skill, resume_skill_names)
     }
     preferred_skills = {
         skill for skill in jd_preferred
-        if normalize_skill(skill) in resume_skills
+        if resume_has_skill(skill, resume_skill_names)
     }
     
     denominator = len(jd_required) * 2 + len(jd_preferred)
@@ -161,7 +178,7 @@ def skill_match(resume,jd):
         "matched": sorted(common_skills | preferred_skills),
         "missing": sorted(
             skill for skill in jd_required | jd_preferred
-            if normalize_skill(skill) not in resume_skills
+            if not resume_has_skill(skill, resume_skill_names)
         ),
         "evidence": [
             item

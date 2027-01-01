@@ -1,3 +1,5 @@
+import pytest
+
 from pipeline import matcher
 from pipeline.matcher import (
     analyze_match,
@@ -8,6 +10,7 @@ from pipeline.matcher import (
     has_real_requirement,
     normalize_skill,
     overall_match,
+    resume_has_skill,
     skill_match,
     summarize_education,
 )
@@ -213,3 +216,32 @@ def test_analyze_match_malformed_json_returns_error_dict(monkeypatch):
     result = analyze_match({}, {}, {})
 
     assert "error" in result
+
+
+@pytest.mark.parametrize(
+    ("jd_skill", "resume_skills", "expected"),
+    [
+        ("Jupyter", ["Jupyter Notebook"], True),
+        ("Software Engineering", ["Software Engineering Best Practices"], True),
+        ("PostgreSQL", ["postgresql"], True),
+        ("CI/CD", ["CI-CD"], True),
+        # look-alikes must NOT match - skill matching feeds hard eligibility
+        ("Java", ["JavaScript"], False),
+        ("C", ["Objective-C"], False),
+        ("SQL", ["NoSQL"], False),
+        ("Jupyter Notebook", ["Jupyter"], False),  # JD asks for more than the resume shows
+        ("Python", [], False),
+    ],
+)
+def test_resume_has_skill(jd_skill, resume_skills, expected):
+    assert resume_has_skill(jd_skill, resume_skills) is expected
+
+
+def test_skill_match_counts_more_specific_resume_wording_as_a_match():
+    result = skill_match(
+        {"normalized_skills": ["Jupyter Notebook", "Python"]},
+        {"required_skills": ["Jupyter", "Python", "Java"], "preferred_skills": []},
+    )
+
+    assert sorted(result["common_skills"]) == ["Jupyter", "Python"]
+    assert result["missing"] == ["Java"]
