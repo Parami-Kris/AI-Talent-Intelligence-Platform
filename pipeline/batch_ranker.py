@@ -1,17 +1,20 @@
 import argparse
 import json
 import logging
+import math
 import re
 from datetime import date
 
 from pipeline.matcher import (
     MODEL_ID,
     client,
+    contains_skill_text,
     eligibility_match,
     has_real_requirement,
     jd_data,
     on_percent_scale,
     overall_match,
+    resume_has_skill,
     skill_match,
     summarize_education,
 )
@@ -129,30 +132,77 @@ def minimum_required_years(experience_required):
     return float(match.group(1)) if match else 0
 
 
+# A past role counts toward the experience *score* only if it uses the job's
+# required skills - otherwise 6 years of NLP work scored 100/100 for a
+# computer-vision role and handed a poor fit ~38 free points of overall score.
+# Share of the JD's required skills the role's title/description must mention:
+RELEVANT_ROLE_SKILL_SHARE = 0.2
+
+
+def role_relevance(item, required_skills):
+    """(is_relevant, skills mentioned, skills required) for one experience entry.
+    A role with no description can't be judged, so it's given the benefit of
+    the doubt (required == 0 signals "not evaluated") rather than zeroed."""
+    skills_used = [str(skill) for skill in (item.get("skills_used") or []) if skill]
+    if not required_skills or not ((item.get("description") or "").strip() or skills_used):
+        return True, 0, 0
+    # skills_used is the parser's per-role list of tools (its "description" is a
+    # paraphrase that often drops them - "using various deep learning
+    # frameworks" for a role that listed OpenCV, PyTorch, Mask R-CNN...).
+    text = f"{item.get('job_title', '')} {item.get('description', '')}"
+    mentioned = sum(
+        1
+        for skill in required_skills
+        if contains_skill_text(text, skill) or resume_has_skill(skill, skills_used)
+    )
+    needed = max(1, math.ceil(RELEVANT_ROLE_SKILL_SHARE * len(required_skills)))
+    return mentioned >= needed, mentioned, len(required_skills)
+
+
 def batch_experience_match(candidate, jd):
     min_years = minimum_required_years(jd.get("experience_required", ""))
+    required_skills = list(jd.get("required_skills") or [])
     evidence = []
     total_years = 0
+    relevant_years = 0
 
     for item in candidate.get("experience", []):
         years = duration_years(item.get("duration", ""))
         total_years += years
+        is_relevant, mentioned, required = role_relevance(item, required_skills)
+        if is_relevant:
+            relevant_years += years
         title = item.get("job_title", "Experience")
         company = item.get("company", "").strip()
         label = f"{title} at {company}" if company else title
-        evidence.append(f"{label}: {item.get('duration', 'duration not specified')} ({round(years, 2)} years)")
+        relevance_note = (
+            f" - {'relevant' if is_relevant else 'not counted'}: uses {mentioned} of {required} required skills"
+            if required
+            else (" - counted: no description to check" if required_skills else "")
+        )
+        evidence.append(f"{label}: {item.get('duration', 'duration not specified')} ({round(years, 2)} years){relevance_note}")
 
+    # Eligibility stays on total years: real resumes often describe roles
+    # tersely, and a hard reject for sparse bullet points would be worse than
+    # a lower score. The skill gate and the LLM reranker cover relevance there.
     meets_requirement = total_years >= min_years if min_years else True
-    score = 100 if meets_requirement else round((total_years / min_years) * 100, 2) if min_years else 100
+    if min_years:
+        score = min(relevant_years / min_years * 100, 100)
+    else:
+        score = 100 if relevant_years or not total_years else 0
 
     return {
-        "score": min(score, 100),
-        "relevance": "Not evaluated in deterministic batch mode",
+        "score": round(score, 2),
+        "relevance": "Years counted only from roles that use the job's required skills",
         "years_experience": round(total_years, 2),
+        "relevant_years_experience": round(relevant_years, 2),
         "matches_requirements": meets_requirement,
         "matched": [f"Meets minimum experience requirement of {min_years:g} years"] if meets_requirement and min_years else [],
         "missing": [] if meets_requirement else [f"Minimum experience requirement of {min_years:g} years"],
-        "evidence": evidence + [f"Total calculated experience: {round(total_years, 2)} years"],
+        "evidence": evidence + [
+            f"Total calculated experience: {round(total_years, 2)} years",
+            f"Relevant experience: {round(relevant_years, 2)} years",
+        ],
     }
 
 

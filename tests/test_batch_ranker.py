@@ -286,3 +286,44 @@ def test_rank_candidates_carries_raw_text_through_for_detail_view():
     bob = next(r for r in ranked if r["candidate_name"] == "Bob")
     assert alice["raw_text"] == "Alice's full resume text"
     assert bob["raw_text"] is None
+
+def test_experience_score_counts_only_roles_that_use_the_jobs_skills():
+    from pipeline.batch_ranker import batch_experience_match
+
+    jd = {"experience_required": "3 years", "required_skills": ["OpenCV", "PyTorch", "Computer Vision", "Python", "CNNs"]}
+    nlp_only = {"experience": [{"job_title": "ML Engineer", "duration": "Jan 2018 - Jan 2024",
+                                "description": "Built NLP and LLM services with FastAPI."}]}
+    cv = {"experience": [{"job_title": "Computer Vision Engineer", "duration": "Jan 2020 - Jan 2024",
+                          "description": "Built OpenCV and PyTorch detection models."}]}
+
+    nlp_result = batch_experience_match(nlp_only, jd)
+    cv_result = batch_experience_match(cv, jd)
+
+    assert nlp_result["years_experience"] > 5 and nlp_result["relevant_years_experience"] == 0
+    assert nlp_result["score"] == 0
+    assert nlp_result["matches_requirements"] is True  # eligibility still on total years
+    assert "not counted: uses 0 of 5 required skills" in nlp_result["evidence"][0]
+    assert cv_result["score"] == 100
+    assert "relevant: uses 3 of 5 required skills" in cv_result["evidence"][0]
+
+
+def test_experience_role_without_description_is_counted():
+    from pipeline.batch_ranker import batch_experience_match
+
+    result = batch_experience_match(
+        {"experience": [{"job_title": "Engineer", "duration": "Jan 2019 - Jan 2023"}]},
+        {"experience_required": "3 years", "required_skills": ["Python"]},
+    )
+
+    assert result["score"] == 100
+    assert "counted: no description to check" in result["evidence"][0]
+
+
+def test_experience_relevance_uses_the_roles_skills_used_list():
+    # The parser's description is a paraphrase that can drop the tools; skills_used keeps them.
+    from pipeline.batch_ranker import role_relevance
+
+    item = {"job_title": "Senior Engineer", "description": "Built vision systems using various frameworks.",
+            "skills_used": ["OpenCV", "PyTorch", "Jupyter Notebook"]}
+
+    assert role_relevance(item, ["OpenCV", "PyTorch", "Jupyter", "Kubernetes", "Go"]) == (True, 3, 5)

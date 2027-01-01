@@ -41,7 +41,8 @@ def extract_structured_resume(text):
                 "job_title": "Job Title",
                 "company": "Company Name",
                 "duration": "Duration of Employment",
-                "description": "Brief Description of Role"
+                "description": "Brief Description of Role",
+                "skills_used": ["Normalized Skill1", "Normalized Skill2", ...]
             }},
             ...
         ],
@@ -72,6 +73,10 @@ def extract_structured_resume(text):
     both an abbreviation and its expanded form.
     
     3) skill categories: Group normalized skills into categories (e.g. "Programming Languages", "Frameworks", "Tools").
+
+    4) experience skills_used: every skill, tool and technology the resume says
+    was used in THAT role, using the same names as normalized_skills. List them
+    all, even if the description summarises them - don't drop specific tools.
 
     Resume:
     {text}
